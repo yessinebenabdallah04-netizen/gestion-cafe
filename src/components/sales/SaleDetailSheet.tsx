@@ -27,6 +27,27 @@ export function SaleDetailSheet({ sale, onClose, onCancelled }: SaleDetailSheetP
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
+  // A closed day's sales are final (Phase 8): no cancel button for them. The
+  // database refuses the change anyway; this only avoids offering it.
+  const [dayClosed, setDayClosed] = useState<boolean | null>(null);
+  const validated = sale.status === 'validated';
+
+  useEffect(() => {
+    if (!validated) return;
+    let active = true;
+    api.isDayClosed(sale.business_date).then(
+      (closed) => {
+        if (active) setDayClosed(closed);
+      },
+      () => {
+        // Unknown: keep the button; the server still refuses a closed day.
+        if (active) setDayClosed(false);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [sale.business_date, validated]);
 
   useEffect(() => {
     let active = true;
@@ -130,7 +151,14 @@ export function SaleDetailSheet({ sale, onClose, onCancelled }: SaleDetailSheetP
         </AppText>
       </View>
 
-      {!cancelled ? (
+      {!cancelled && dayClosed ? (
+        <Notice
+          tone="info"
+          message="Journée clôturée : cette vente est définitive et ne peut plus être annulée ni modifiée."
+        />
+      ) : null}
+
+      {!cancelled && dayClosed === false ? (
         cancelling ? (
           <View style={styles.block}>
             <AppText>

@@ -1,55 +1,180 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
+import { HistoryFilterSheet } from '@/components/sales/HistoryFilterSheet';
+import { HistorySummaryCard } from '@/components/sales/HistorySummaryCard';
 import { SaleDetailSheet } from '@/components/sales/SaleDetailSheet';
 import { AppText, Button, Card, EmptyState, ErrorState, LoadingState, Notice, Screen } from '@/components/ui';
+import { toBusinessDate } from '@/lib/dates';
 import { formatMillimes } from '@/lib/money';
-import { formatSaleTime, formatSaleDay, groupSalesByDay, itemCountLabel } from '@/lib/sales/messages';
+import * as api from '@/lib/sales/api';
+import {
+  activeFilterCount,
+  activeFilters,
+  DEFAULT_FILTERS,
+  emptyResultMessage,
+  isDefaultFilters,
+  paramsKey,
+  paramsFromKey,
+  parseSaleNumber,
+  removeFilter,
+  toParams,
+  type HistoryFilters,
+  type HistorySummary,
+} from '@/lib/sales/filters';
+import { formatSaleTime, formatSaleDay, groupSalesByDay, itemCountLabel, saleErrorMessage } from '@/lib/sales/messages';
 import { useSales } from '@/lib/sales/useSales';
-import { colors, radius, spacing } from '@/theme';
+import { useFocusRefresh } from '@/lib/stats/useFocusRefresh';
+import { colors, MIN_TOUCH_SIZE, radius, spacing, typography } from '@/theme';
 import type { Sale } from '@/types/models';
 
 export default function HistoryScreen() {
-  const history = useSales();
+  const [filters, setFilters] = useState<HistoryFilters>(DEFAULT_FILTERS);
+  const [today, setToday] = useState(() => toBusinessDate());
+  const key = useMemo(() => paramsKey(toParams(filters, today)), [filters, today]);
+  const history = useSales(key);
+  const summary = useHistorySummary(key);
   const [selected, setSelected] = useState<Sale | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [searchText, setSearchText] = useState('');
+  const [searchError, setSearchError] = useState<string | null>(null);
 
-  // New sales appear when the owner comes back to this tab.
+  // New sales (and a new day after midnight) appear when the owner comes back to this tab.
   const { refresh } = history;
-  useFocusEffect(
+  const refreshSummary = summary.refresh;
+  useFocusRefresh(
     useCallback(() => {
+      setToday(toBusinessDate());
       refresh();
-    }, [refresh]),
+      refreshSummary();
+    }, [refresh, refreshSummary]),
   );
 
   const days = useMemo(() => groupSalesByDay(history.sales), [history.sales]);
+  const chips = activeFilters(filters, today);
+  const filtered = !isDefaultFilters(filters);
 
-  if (history.loading && history.sales.length === 0) {
-    return (
-      <Screen title="Historique" subtitle="Toutes les ventes">
-        <LoadingState message="Chargement des ventes…" />
-      </Screen>
-    );
+  // The search runs only when the owner submits it (keyboard key or button), never on each keystroke.
+  function submitSearch() {
+    const parsed = parseSaleNumber(searchText);
+    if (!parsed.ok) {
+      setSearchError(parsed.error);
+      return;
+    }
+    setSearchError(null);
+    if (parsed.value !== filters.saleNumber) setFilters({ ...filters, saleNumber: parsed.value });
   }
-  if (history.loadError && history.sales.length === 0) {
-    return (
-      <Screen title="Historique" subtitle="Toutes les ventes">
-        <ErrorState message={history.loadError} onRetry={history.reload} />
-      </Screen>
-    );
+
+  function clearSearch() {
+    setSearchText('');
+    setSearchError(null);
+    if (filters.saleNumber !== null) setFilters({ ...filters, saleNumber: null });
   }
+
+  function resetFilters() {
+    setSearchText('');
+    setSearchError(null);
+    setSheetOpen(false);
+    setFilters(DEFAULT_FILTERS);
+  }
+
+  function reloadAll() {
+    setToday(toBusinessDate());
+    history.reload();
+    summary.reload();
+  }
+
+  const empty = emptyResultMessage(filters);
+  const count = activeFilterCount(filters);
 
   return (
     <Screen title="Historique" subtitle="Toutes les ventes, les plus récentes d’abord">
-      <Button label="Actualiser" variant="ghost" icon="refresh" onPress={history.reload} />
+      <View style={styles.searchRow}>
+        <View style={styles.searchBox}>
+          <Ionicons name="search" size={18} color={colors.textSecondary} />
+          <TextInput
+            value={searchText}
+            onChangeText={(t) => {
+              setSearchText(t);
+              setSearchError(null);
+              if (t.trim() === '' && filters.saleNumber !== null) setFilters({ ...filters, saleNumber: null });
+            }}
+            onSubmitEditing={submitSearch}
+            placeholder="N° de vente"
+            placeholderTextColor={colors.textMuted}
+            keyboardType="number-pad"
+            returnKeyType="search"
+            maxLength={12}
+            accessibilityLabel="Rechercher par numéro de vente"
+            style={styles.searchInput}
+          />
+          {searchText ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Effacer la recherche" onPress={clearSearch} hitSlop={8}>
+              <Ionicons name="close-circle" size={18} color={colors.textSecondary} />
+            </Pressable>
+          ) : null}
+        </View>
+        <Button label="Rechercher" variant="secondary" onPress={submitSearch} />
+      </View>
+      {searchError ? (
+        <AppText variant="caption" color="danger" accessibilityRole="alert">
+          {searchError}
+        </AppText>
+      ) : null}
 
-      {days.length === 0 ? (
-        <EmptyState
-          icon="time-outline"
-          title="Aucune vente enregistrée"
-          message="Les ventes validées dans l’onglet Vente apparaîtront ici."
+      <View style={styles.toolbar}>
+        <Button
+          label={count > 0 ? `Filtres (${count})` : 'Filtres'}
+          variant={count > 0 ? 'primary' : 'secondary'}
+          icon="options-outline"
+          onPress={() => setSheetOpen(true)}
         />
+        <Button label="Actualiser" variant="ghost" icon="refresh" onPress={reloadAll} />
+      </View>
+
+      {filtered ? (
+        <View style={styles.active}>
+          <View style={styles.chips}>
+            {chips.map((chip) => (
+              <Pressable
+                key={chip.key}
+                accessibilityRole="button"
+                accessibilityLabel={`Retirer le filtre ${chip.label}`}
+                onPress={() => {
+                  if (chip.key === 'saleNumber') setSearchText('');
+                  setFilters(removeFilter(filters, chip.key));
+                }}
+                style={({ pressed }) => [styles.activeChip, pressed && styles.pressed]}>
+                <AppText variant="caption" style={styles.activeChipText}>
+                  {chip.label}
+                </AppText>
+                <Ionicons name="close" size={14} color={colors.primary} />
+              </Pressable>
+            ))}
+          </View>
+          <Button label="Réinitialiser les filtres" variant="ghost" icon="refresh" onPress={resetFilters} />
+        </View>
+      ) : null}
+
+      <HistorySummaryCard
+        summary={summary.data}
+        error={summary.error}
+        product={filters.product}
+        onRetry={summary.reload}
+      />
+
+      {history.loading ? (
+        <LoadingState message="Chargement des ventes…" />
+      ) : history.loadError ? (
+        <ErrorState message={history.loadError} onRetry={history.reload} />
+      ) : days.length === 0 ? (
+        <View style={styles.emptyBlock}>
+          <EmptyState icon={filtered ? 'search-outline' : 'time-outline'} title={empty.title} message={empty.message} />
+          {filtered ? (
+            <Button label="Réinitialiser les filtres" variant="secondary" icon="refresh" onPress={resetFilters} fullWidth />
+          ) : null}
+        </View>
       ) : (
         days.map((day) => (
           <View key={day.date} style={styles.day}>
@@ -60,6 +185,7 @@ export default function HistoryScreen() {
                 {day.cancelledCount > 0
                   ? ` · ${day.cancelledCount} annulée${day.cancelledCount > 1 ? 's' : ''} (non comptée${day.cancelledCount > 1 ? 's' : ''})`
                   : ''}
+                {history.hasMore ? ' · affichées' : ''}
               </AppText>
             </View>
             <Card style={styles.list}>
@@ -83,6 +209,18 @@ export default function HistoryScreen() {
         />
       ) : null}
 
+      <HistoryFilterSheet
+        visible={sheetOpen}
+        filters={filters}
+        today={today}
+        onClose={() => setSheetOpen(false)}
+        onApply={(next) => {
+          setSheetOpen(false);
+          setFilters(next);
+        }}
+        onReset={resetFilters}
+      />
+
       {selected ? (
         <SaleDetailSheet
           key={selected.id}
@@ -91,11 +229,43 @@ export default function HistoryScreen() {
           onCancelled={(sale) => {
             history.replaceSale(sale);
             setSelected(sale);
+            summary.refresh();
           }}
         />
       ) : null}
     </Screen>
   );
+}
+
+/** Summary of every sale matching the filters; answers for an older filter are ignored. */
+function useHistorySummary(key: string) {
+  const [state, setState] = useState<{ key: string; data: HistorySummary | null; error: string | null } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    api.fetchHistorySummary(paramsFromKey(key)).then(
+      (data) => {
+        if (active) setState({ key, data, error: null });
+      },
+      (error: unknown) => {
+        if (active) setState({ key, data: null, error: saleErrorMessage(error, 'load') });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [key, attempt]);
+
+  const reload = useCallback(() => {
+    setState(null);
+    setAttempt((n) => n + 1);
+  }, []);
+  // Quiet: keeps the figures on screen until the new ones arrive.
+  const refresh = useCallback(() => setAttempt((n) => n + 1), []);
+
+  const current = state && state.key === key ? state : null;
+  return { data: current?.data ?? null, error: current?.error ?? null, reload, refresh };
 }
 
 function SaleRow({ sale, first, onPress }: { sale: Sale; first: boolean; onPress: () => void }) {
@@ -143,6 +313,34 @@ function SaleRow({ sale, first, onPress }: { sale: Sale; first: boolean; onPress
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  searchBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: MIN_TOUCH_SIZE,
+    paddingHorizontal: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+  },
+  searchInput: { flex: 1, ...typography.body, color: colors.text, paddingVertical: spacing.sm },
+  toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  active: { gap: spacing.xs },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  activeChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    minHeight: 32,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySoft,
+  },
+  activeChipText: { color: colors.primary, fontWeight: '700' },
+  emptyBlock: { gap: spacing.md },
   day: { gap: spacing.sm },
   dayHeader: { gap: 2 },
   list: { padding: 0, gap: 0 },
