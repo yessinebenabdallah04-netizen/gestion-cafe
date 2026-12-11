@@ -2,6 +2,7 @@ import { Link } from 'expo-router';
 import { useState } from 'react';
 import { View, StyleSheet } from 'react-native';
 
+import { CafeNameCard } from '@/components/closing/CafeNameCard';
 import { AppText, Button, Card, Screen } from '@/components/ui';
 import { BUSINESS_TIMEZONE } from '@/lib/dates';
 import { CURRENCY_LABEL } from '@/lib/money';
@@ -22,8 +23,12 @@ export default function SettingsScreen() {
           <Link href="/cloture" asChild>
             <Button label="Clôture de la journée" variant="secondary" icon="lock-closed-outline" fullWidth />
           </Link>
+          <Link href="/clotures" asChild>
+            <Button label="Historique des clôtures" variant="secondary" icon="time-outline" fullWidth />
+          </Link>
         </View>
       </Card>
+      <CafeNameCard />
       <Card tone="muted">
         <AppText variant="subheading">Préférences</AppText>
         <AppText color="textSecondary">Devise : dinar tunisien ({CURRENCY_LABEL})</AppText>
@@ -66,11 +71,24 @@ function AccountCard() {
       {confirming ? (
         <View style={styles.actions}>
           <AppText>Se déconnecter de cet appareil ?</AppText>
-          <Button label="Confirmer la déconnexion" variant="danger" icon="log-out-outline" onPress={onConfirm} loading={busy} fullWidth />
+          <Button
+            label="Confirmer la déconnexion"
+            variant="danger"
+            icon="log-out-outline"
+            onPress={onConfirm}
+            loading={busy}
+            fullWidth
+          />
           <Button label="Annuler" variant="ghost" onPress={() => setConfirming(false)} disabled={busy} fullWidth />
         </View>
       ) : (
-        <Button label="Se déconnecter" variant="ghost" icon="log-out-outline" onPress={() => setConfirming(true)} fullWidth />
+        <Button
+          label="Se déconnecter"
+          variant="ghost"
+          icon="log-out-outline"
+          onPress={() => setConfirming(true)}
+          fullWidth
+        />
       )}
       {error ? (
         <AppText color="danger" accessibilityRole="alert">

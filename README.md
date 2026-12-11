@@ -4,7 +4,7 @@
 > Every development session must start by reading it completely and end by updating it.
 > It must always describe the **real, verified** state of the codebase, not the planned one.
 
-**Last updated:** 2026-12-11 · **Source of truth:** the local folder `C:\Users\MSI\Desktop\gestion-cafe` on the owner's PC, backed up to GitHub `main` · **Current phase:** Phase 7 done (dashboard and statistics verified on the real Supabase project) · **Next task:** Phase 8, sales history filters, after the owner's go (see [J. Next Steps](#j-next-steps))
+**Last updated:** 2026-12-11 · **Source of truth:** the local folder `C:\Users\MSI\Desktop\gestion-cafe` on the owner's PC, backed up to GitHub `main` · **Current phase:** Phase 8 done (daily closing and PDF reports verified on the real Supabase project) · **Next task:** Phase 9, after the owner's go (see [J. Next Steps](#j-next-steps))
 
 ---
 
@@ -124,16 +124,17 @@ The café owner **manually registers every product sold**. From those records th
 
 The full architecture, folder tree, decisions, data model, sync strategy, test plan and risks are in **[docs/architecture.md](docs/architecture.md)**. Summary:
 
-### Frontend (implemented: Phases 1–2, 4–7)
+### Frontend (implemented: Phases 1–2, 4–8)
 - Expo SDK 58 (managed workflow, React Native 0.88, React 19.3), TypeScript strict, `@/` alias to `src/`.
-- Expo Router: root stack (`src/app/_layout.tsx`) with bottom tabs Accueil, Vente, Stats, Historique, Paramètres, plus stack screens Produits and Clôture.
+- Expo Router: root stack (`src/app/_layout.tsx`) with bottom tabs Accueil, Vente, Stats, Historique, Paramètres, plus stack screens Produits, Clôture, Historique des clôtures (`clotures/index`) and one closing (`clotures/[date]`).
 - Design system in `src/theme` (palette, spacing, typography) and `src/components/ui` (AppText, Button, Card, Screen, StatCard, Empty/Loading/Error states). Styling with `StyleSheet` and theme tokens, **not NativeWind** (see section I).
 - Business helpers in `src/lib`: `money.ts` (integer millimes) and `dates.ts` (Africa/Tunis business dates).
 - Catalog (Phase 5) in `src/lib/catalog`: `validation.ts` (pure form validation, price in DT parsed to integer millimes, accent/case-insensitive duplicate check, filtering/sorting, French error messages for database codes), `api.ts` (Supabase calls; never sends `owner_id`, the database fills it from the session), `useCatalog.ts` (load, retry, run an operation and update the list). Screen `src/app/produits.tsx` with forms in `src/components/catalog`; new UI components `TextField`, `Chip`, `FormSheet`.
 - Sales (Phase 6) in `src/lib/sales`: `cart.ts` (pure cart rules: add / quantity / remove, integer-millimes subtotals and total, limits 999 per line and 50 lines, sync with the latest catalog, `record_sale` payload with name and price snapshots), `checkout.ts` (records a cart at most once, see section I), `messages.ts` (French errors, retry rule, day grouping and Tunis time for the history), `api.ts` (`record_sale` / `cancel_sale` RPC, paged reads), hooks `useCheckout.ts` and `useSales.ts`. Screens `src/app/(tabs)/vente.tsx` (product grid → sale sheet → confirmation) and `src/app/(tabs)/historique.tsx` (sales by day, details, cancellation) with components in `src/components/sales`; new UI component `Notice`. `src/lib/errors.ts` detects network failures (shared with the catalog).
 - Statistics (Phase 7) in `src/lib/stats`: `periods.ts` (day / week Monday–Sunday / month / custom range of 1–366 days, all in Africa/Tunis business dates; comparison periods; French titles; JJ/MM/AAAA parsing and validation), `report.ts` (checks the `stats_report` answer — integers only, never floating-point money — and computes average sale, changes vs the previous period, best / least / unsold products, sorting, chart points by hour / day / week / month), `api.ts` (one `stats_report` call per period), `messages.ts` (French errors, gross-revenue notice), hooks `useStatsReport.ts` (ignores late answers after a period change, quiet refresh) and `useFocusRefresh.ts` (refresh when the tab comes back, no duplicate request on first open). Screens `src/app/(tabs)/index.tsx` (Accueil: today vs yesterday) and `src/app/(tabs)/statistiques.tsx` (periods, charts, products, categories) with components in `src/components/stats` (`BarChart`, `KpiGrid`, `ChangeBadge`, `PeriodSelector`, `RangeSheet`, `ProductPerformance`, `CategoryPerformance`, `ShareRow`). `StatCard` gained an optional footer and `Screen` an optional pull-to-refresh.
+- Daily closing (Phase 8) in `src/lib/closing`: `closing.ts` (summary to review built from `stats_report`, the figures sent with the closing, parsing of stored closings with their snapshot and integrity flag, café name rules), `api.ts` (`fetchClosingDay` = stored closing, live figures and café name in parallel; `closeDay` via the `close_day` RPC then read back; paged history; café name read/save on the owner's profile), `pdf.ts` (pure French A4 HTML report, amounts from integer millimes in DT, Tunis times, HTML escaped), `share.ts` (expo-print → PDF file named `Cloture-AAAA-MM-JJ.pdf` with expo-file-system → expo-sharing share sheet; on the web the browser print dialog), `messages.ts` (French errors: already closed, sales changed since the review, network, session), hooks `useKeyedData.ts` (ignores late answers, quiet refresh) and `useClosings.ts`. Screens `src/app/cloture.tsx` (day ‹ ›, review, confirmation sheet, stored closing), `src/app/clotures/index.tsx` (history) and `src/app/clotures/[date].tsx` (one closing) with components in `src/components/closing` (`ClosingSummaryView`, `ClosingDetails`, `ConfirmCloseSheet`, `DayNavigator`, `CafeNameCard`). Paramètres gained the café name field and a link to the history.
 
-### Backend (implemented: Phases 3–7, SQL tests run with PGlite on the PC and PostgreSQL 16 in the cloud copy)
+### Backend (implemented: Phases 3–8, SQL tests run with PGlite on the PC and PostgreSQL 16 in the cloud copy)
 - Supabase (PostgreSQL + Auth). RLS on every table with `owner_id = auth.uid()`. Only the public anon key in the app.
 - Migration: `supabase/migrations/20261211120000_initial_schema.sql`. Tables `profiles`, `categories`, `products`, `sales` (device-generated UUID primary key), `sale_items` (name and price snapshots), `daily_closures` (unique per owner and business date). Money columns are `bigint` millimes.
 - Sales are written only through functions: `record_sale(jsonb)` (idempotent on the sale UUID, recomputes totals, refuses closed days), `cancel_sale(uuid)` (idempotent). Read functions: `product_stats(from, to)` (includes zero-sale products, shares in basis points) and `daily_summary(from, to)` (includes empty days). `close_day(date)` builds the closing once per date.
@@ -142,6 +143,7 @@ The full architecture, folder tree, decisions, data model, sync strategy, test p
 - Migration `supabase/migrations/20261211140000_catalog_rules.sql` (Phase 5): product price at most 10 000 DT (`price_millimes <= 10000000`), the same limit as the form. The catalog rules it relies on were already in the initial schema: owner-only RLS, unique names per owner (case-insensitive), a sold product cannot be deleted, a non-empty category cannot be deleted, a product can only use a category of the same owner.
 - Migration `supabase/migrations/20261211150000_sales_rules.sql` (Phase 6): `record_sale` now also refuses more than 999 units per line, more than 50 lines, a unit price above 10 000 DT, the same product twice in one sale, a blank name snapshot and a sale dated more than 10 minutes in the future; table checks `quantity <= 999` and `unit_price_millimes <= 10000000` on `sale_items`. Everything else is unchanged (idempotent on the sale id, totals recomputed on the server, closed days refused, owner's products only, execute granted to `authenticated` only).
 - Migration `supabase/migrations/20261211160000_stats_report.sql` (Phase 7): `category_stats(from, to)` (every category, zeros included, share in basis points), `hourly_summary(from, to)` (24 Africa/Tunis hours) and `stats_report(from, to, prev_from, prev_to)` which returns in **one request** the period totals, the comparison-period totals, one row per day, sales per hour, per-product and per-category quantity / revenue / share. Validated sales only; cancelled sales only as a count. Periods of 1 to 366 days (refused otherwise, French messages). All three are `security invoker` with an explicit `owner_id = auth.uid()` filter, so RLS applies; `anon` cannot execute them. `daily_summary` and `product_stats` are reused unchanged.
+- Migration `supabase/migrations/20261211170000_daily_closing.sql` (Phase 8): `daily_closures` gains `average_sale_millimes`, `snapshot` (café name, totals, average, products, categories, hours at closing time) and `integrity_sha256`. `close_day(date, expected_sales, expected_revenue, expected_cancelled)` (security definer, same per-owner lock as `record_sale` / `cancel_sale`) computes every figure from `stats_report`, refuses a future date, a second closing (`23505`) and figures that changed since the owner's review (`CM001`), then stores the snapshot and its fingerprint. `closure_intact(row)` recomputes the fingerprint (computed field `closure_intact` in the API). Triggers: `daily_closures_guard` refuses any update and any delete of a closing (except account deletion, or an administrator who sets `cafemanager.allow_closure_delete = 'on'` in the transaction); `sales_closed_day_guard` refuses inserting or changing a sale of a closed day, even by direct SQL. `cancel_sale` now takes the same per-owner lock. Clients still have read-only access to `daily_closures`.
 - Client: `src/lib/supabase.ts` (session persisted with expo-sqlite localStorage, browser localStorage on web). `src/lib/supabase-config.ts` checks the two variables and explains in French what is wrong: missing/placeholder, URL that is not `https://<project>.supabase.co` (dashboard address, path, http), key that is neither publishable nor anon, and always refuses secret / service_role keys.
 
 ### Authentication (Phase 4)
@@ -169,13 +171,13 @@ The full architecture, folder tree, decisions, data model, sync strategy, test p
 - SQLite first, then an idempotent sync queue that upserts on the device UUID, so retries never duplicate a sale.
 
 ### Main dependencies (installed)
-`expo ~58.1.2`, `expo-router ~58.0.35`, `react-native 0.88.2`, `react 19.3.0`, `@expo/vector-icons ^15.0.2`, `react-native-safe-area-context`, `react-native-screens`, `react-native-gesture-handler`, `react-native-reanimated`, `expo-crypto ~58.0.9` (device-generated sale UUIDs, Phase 6). Dev: `typescript ~6.0.3`, `jest ^30`, `jest-expo ~58.0.16`, `eslint ^9`, `eslint-config-expo ~58.0.4`.
+`expo ~58.1.2`, `expo-router ~58.0.35`, `react-native 0.88.2`, `react 19.3.0`, `@expo/vector-icons ^15.0.2`, `react-native-safe-area-context`, `react-native-screens`, `react-native-gesture-handler`, `react-native-reanimated`, `expo-crypto ~58.0.9` (device-generated sale UUIDs, Phase 6), `expo-print ~58.0.9`, `expo-sharing ~58.0.24` (config plugin added to `app.json`) and `expo-file-system ~58.0.17` (closing PDF, Phase 8). Dev: `typescript ~6.0.3`, `jest ^30`, `jest-expo ~58.0.16`, `eslint ^9`, `eslint-config-expo ~58.0.4`.
 
 ---
 
 ## D. Project Structure
 
-**Current real structure (2026-12-11, Phase 7):**
+**Current real structure (2026-12-11, Phase 8):**
 
 ```
 gestion-cafe/
@@ -193,23 +195,26 @@ gestion-cafe/
 ├── scripts/test-db.sh      Same on a real local PostgreSQL: npm run test:db:pg
 ├── supabase/
 │   ├── migrations/         SQL schema, RLS and functions
-│   └── tests/              Local auth stub (mimics Supabase default grants), schema_test.sql, auth_test.sql, catalog_test.sql, sales_test.sql, stats_test.sql
+│   └── tests/              Local auth stub (mimics Supabase default grants), schema_test.sql, auth_test.sql, catalog_test.sql, sales_test.sql, stats_test.sql, closing_test.sql
 └── src/
     ├── app/                Expo Router screens
     │   ├── _layout.tsx     Root stack, AuthProvider, protected routes
     │   ├── login.tsx       Owner login
     │   ├── (tabs)/         _layout, index (Accueil, Phase 7), vente (Phase 6), statistiques (Phase 7), historique (Phase 6), parametres
     │   ├── produits.tsx    Products and categories (Phase 5)
-    │   └── cloture.tsx     Daily closing (placeholder)
+    │   ├── cloture.tsx     Daily closing (Phase 8)
+    │   └── clotures/       index (closing history), [date] (one closing) (Phase 8)
     ├── components/ui/      Design-system components (+ TextField, Chip, FormSheet, Notice)
     ├── components/catalog/ ProductForm, CategoryForm, DeleteButton, FormError
     ├── components/sales/   ProductTile, QuantityStepper, CartSheet, SaleDetailSheet
     ├── components/stats/   BarChart, KpiGrid, ChangeBadge, PeriodSelector, RangeSheet, ProductPerformance, CategoryPerformance, ShareRow
+    ├── components/closing/ ClosingSummaryView, ClosingDetails, ConfirmCloseSheet, DayNavigator, CafeNameCard
     ├── lib/                money.ts, dates.ts, errors.ts, supabase.ts, supabase-config.ts (+ tests)
     │   ├── auth/           AuthProvider.tsx, messages.ts (+ test)
     │   ├── catalog/        validation.ts, api.ts, useCatalog.ts (+ tests)
     │   ├── sales/          cart.ts, checkout.ts, messages.ts, api.ts, useCheckout.ts, useSales.ts (+ tests)
-    │   └── stats/          periods.ts, report.ts, api.ts, messages.ts, useStatsReport.ts, useFocusRefresh.ts (+ tests)
+    │   ├── stats/          periods.ts, report.ts, api.ts, messages.ts, useStatsReport.ts, useFocusRefresh.ts (+ tests)
+    │   └── closing/        closing.ts, api.ts, pdf.ts, share.ts, messages.ts, useKeyedData.ts, useClosings.ts (+ tests)
     └── types/models.ts     Row types of the database tables
     └── theme/              colors.ts, spacing.ts, typography.ts
 ```
@@ -220,7 +225,7 @@ The specification PDF is not committed in the repository.
 
 ## E. Development Progress
 
-Legend: `[x]` implemented **and verified** · `[ ]` not done. Phases follow the owner's 11-phase plan (2026-12-11).
+Legend: `[x]` implemented **and verified** · `[ ]` not done. Phases follow the owner's 11-phase plan (2026-12-11). On 2026-12-11 the owner made daily closing and PDF reports Phase 8; the sales history filters planned as Phase 8 move after it.
 
 - [x] **Phase 0** — Specification analysed, README memory file, architecture ([docs/architecture.md](docs/architecture.md))
 - [x] **Phase 1** — Project initialisation and architecture: Expo SDK 58 + TypeScript, ESLint, Jest, `.gitignore` with `.env`, money and date helpers with tests
@@ -230,12 +235,12 @@ Legend: `[x]` implemented **and verified** · `[ ]` not done. Phases follow the 
 - [x] **Phase 5** — Products and categories. Verified on the real Supabase project with the owner account (2026-12-11): category created, renamed, reordered, deleted when empty and refused when it has a product; product created (price typed `1,5` stored as 1500 millimes), edited (2.250 DT), deactivated, kept after a full page reload, deleted; duplicate name and invalid price refused; search and filters. Test data removed afterwards. Tested on the web build; not yet on a physical phone.
 - [x] **Phase 6** — Sales management. Verified on the real Supabase project with the owner account (2026-12-11), with temporary "TEST P6" products: sale of several products with typed and +/- quantities and a removed line; confirmation step; triple-click on "Confirmer" recorded **one** sale; success message and reset; history with date, time, total and details; product renamed and repriced afterwards while the recorded sale kept its name and price; cancellation with a reason kept in history and excluded from revenue and from `daily_summary` / `product_stats`; lost network answer simulated, retry reused the same sale id and created no duplicate. Test data removed afterwards. Tested on the web build; not yet on a physical phone.
 - [x] **Phase 7** — Dashboard and statistics. Verified on the real Supabase project with the owner account (2026-12-11), with temporary "TEST P7" products and 8 sales over 4 dates (one cancelled): every figure on Accueil and Statistiques matched the expected values computed by hand (today 11.750 DT, 2 sales, average 5.875 DT, +56,7 % vs yesterday; week 19.250 DT vs 10.000 DT; month 29.250 DT vs 15.000 DT for 1–11 Nov; 1 Nov–11 Dec 44.250 DT with weekly chart); the cancelled sale was excluded everywhere; a product without sales was listed at zero; a sale recorded in Vente appeared on Accueil when coming back; future end date refused; network failure showed the error state and "Réessayer" recovered; the anon key alone was refused (401, permission denied). Checked at phone size (375 px) and desktop width. Test data removed afterwards. Not yet tested on a physical phone.
-- [ ] **Phase 8** — Sales history: the list, details, statuses and cancellation were built early in Phase 6 at the owner's request; Phase 8 adds filters (date range, status, product) and search
-- [ ] **Phase 9** — Daily closing and PDF export (one closing per day)
+- [x] **Phase 8** — Daily closing and PDF reports. Verified on the real Supabase project with the owner account (2026-12-11), with temporary "TEST P8" products, 7 sales and a "TEST P8" café name: 10 Dec reviewed in the app (11.500 DT, 3 sales, 1 cancelled not counted, 6 items, average 3.833 DT, sales at 00:30 and 23:30 Tunis included, the 00:30 sale of 11 Dec not) and closed; the stored closing matched, integrity check passed. A second closing (409, `23505`), a future date, a new sale and a cancellation on the closed day, and any update / delete / insert of a closing by the owner were refused. A sale recorded while the confirmation sheet was open made the closing refuse ("les ventes ont changé"), refresh the figures (4.300 DT, 3 sales) and close only after a new review. A product renamed after the closing kept its old name in the closing. History listed both closings; each opened read-only. The PDF of today's closing was generated from the real data (café name, date, times, DT amounts, product and category tables). A forced change made in a rolled-back SQL transaction was detected by `closure_intact`. Network failure showed the error state and "Réessayer" recovered; the anon key alone was refused (401). A sale on the closed day from the Vente screen showed "La journée du 2026-12-11 est déjà clôturée". Test data and test café name removed afterwards. Not yet tested on a physical phone (native share sheet untested).
+- [ ] **Phase 9** — To be confirmed by the owner. Pending from the earlier plan: sales history filters (date range, status, product) and search; the list, details, statuses and cancellation already exist since Phase 6
 - [ ] **Phase 10** — Offline mode and synchronisation (SQLite, idempotent queue)
 - [ ] **Phase 11** — Testing, bug fixing, final validation (Android and iOS devices)
 
-Only Clôture still shows an honest placeholder (Phase 9). Every other screen shows real data from Supabase; no fake or hard-coded figures.
+Every screen shows real data from Supabase; no fake or hard-coded figures.
 
 ---
 
@@ -243,14 +248,14 @@ Only Clôture still shows an honest placeholder (Phase 9). Every other screen sh
 
 | Item | Status |
 |---|---|
-| **Current phase** | Phase 7 complete; Phase 8 next (not started) |
-| **Last completed task** | Phase 7 dashboard and statistics, verified on the real Supabase project (2026-12-11) |
+| **Current phase** | Phase 8 complete; Phase 9 next (not started, waiting for the owner) |
+| **Last completed task** | Phase 8 daily closing and PDF reports, verified on the real Supabase project (2026-12-11) |
 | **Current task** | None in progress |
 | **Current blockers** | None |
 | **Known bugs** | None known |
-| **Latest successful tests** | On the owner's PC (Windows 11), 2026-12-11: `npm run typecheck` 0 errors, `npm run lint` 0 problems, `npm test` 13 suites / 158 tests passed, `npm run test:db` 161/161 SQL checks passed (PGlite) |
-| **Latest build status** | `npx expo export --platform web` succeeded on the owner's PC (2026-12-11, Phase 7). Web dev build tested by hand against the real Supabase project with the owner signed in (Phases 4–7), including a 375 px phone viewport. Earlier (cloud copy) `npx expo export` succeeded for android and ios. Not yet run on a physical device |
-| **Last Git commit** | See `git log -1` ("feat: Phase 7 dashboard and statistics"), pushed to GitHub `main` |
+| **Latest successful tests** | On the owner's PC (Windows 11), 2026-12-11: `npm run typecheck` 0 errors, `npm run lint` 0 problems, `npm test` 16 suites / 189 tests passed, `npm run test:db` 206/206 SQL checks passed (PGlite) |
+| **Latest build status** | `npx expo export --platform web` succeeded on the owner's PC (2026-12-11, Phase 8). Web dev build tested by hand against the real Supabase project with the owner signed in (Phases 4–8), including a 375 px phone viewport. Earlier (cloud copy) `npx expo export` succeeded for android and ios. Not yet run on a physical device |
+| **Last Git commit** | See `git log -1` ("feat: Phase 8 daily closing and PDF reports"), pushed to GitHub `main` |
 
 ---
 
@@ -353,6 +358,17 @@ Chronological, newest last. Never delete earlier entries.
 - **Checks:** typecheck 0 errors, lint 0 problems, 158/158 unit tests, 161/161 SQL checks, web export OK.
 - **Remaining work:** Phases 8 to 11.
 
+### 2026-12-11 — Session 9: Phase 8 daily closing and PDF reports
+- **Clôture:** pick the business day (today by default, ‹ › never into the future); the server-computed summary to review (gross revenue, validated sales, cancelled sales not counted, items sold, average sale, best sellers by quantity, revenue by product and by category, active products without sales); "Clôturer cette journée" opens a confirmation sheet with the key figures and what closing means (final; no sale can then be added or cancelled for that day; for today, close after the last sale). Loading, empty ("Aucune vente ce jour", closing at zero allowed), success, error and "already closed" states. A closed day shows its stored snapshot, the closing time, the integrity status and "Partager le rapport PDF".
+- **Historique des clôtures:** every closing, newest first (date, revenue, sales, cancelled, closing time), paged by 30; each opens read-only with its PDF.
+- **PDF:** French A4 report: café name, "Rapport de clôture journalière", business date, closing time, gross revenue (with "Ce n'est pas le bénéfice"), sales, cancelled sales, items, average sale, best sellers, product and category tables with totals and shares, unsold products, integrity line, "Rapport généré le … à …" (Tunis time). Shared with the system share sheet on Android / iOS (save to Files / Drive, send by e-mail or messaging); the browser print dialog on the web.
+- **Paramètres:** "Nom du café" (printed on reports; a closing keeps the name it had when it was made), link to the history.
+- **Database:** migration `20261211170000_daily_closing.sql` (see section C), applied to the real project in the SQL Editor (content checked against the file by SHA-256), then verified (new columns, both triggers, `close_day` refused to `anon`, granted to `authenticated`). New `supabase/tests/closing_test.sql` (45 checks: figures from validated sales of the Tunis day, 00:30 / 23:30 boundaries, refused when the reviewed figures changed, future date, duplicate, frozen day for new sales / cancellations / direct SQL, closings cannot be updated / deleted / inserted, snapshot unchanged after product edits, zero-sale day, other owner isolated, anon refused, forced change detected, administrator cleanup only with the explicit setting).
+- **Unit tests:** `closing.test.ts`, `api.test.ts` (RPC with the reviewed figures, read back, never a direct write, French errors), `pdf.test.ts` (content, DT format, escaping, Tunis times, no "profit" wording) — 31 new tests.
+- **Live test with the owner account:** see section E. Cleanup: only the "TEST P8" data was deleted (2 closings unlocked inside one transaction, 7 sales and their lines, 5 products) and the test café name was cleared. The account is back to 6 categories, 0 products, 0 sales, 0 closings, no café name.
+- **Checks:** typecheck 0 errors, lint 0 problems, 189/189 unit tests, 206/206 SQL checks.
+- **Remaining work:** Phases 9 to 11.
+
 ---
 
 ## H. Business Rules
@@ -396,7 +412,8 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 - In the build environment `npx expo install` cannot reach `api.expo.dev`; use `EXPO_OFFLINE=1 npx expo install <pkg>` there. On your own computer the normal command works.
 
 ### Pending decisions
-- Closing behaviour on a second attempt: **refused** (unique constraint + `close_day` check). New sales and cancellations on a closed day are refused too; the app must sync pending offline sales before closing (Phase 9/10). Controlled reopening only if the owner asks.
+- Closing behaviour on a second attempt: **refused** (unique constraint + `close_day` check under the per-owner lock). New sales and cancellations on a closed day are refused too; Phase 10 (offline) must sync pending sales before closing. There is no reopening: a closing is final; a controlled reopening only if the owner asks.
+- After a day is closed, the Vente screen shows the server message with the ISO date ("La journée du 2026-12-11 est déjà clôturée") and still offers "Réessayer"; a clearer French date and no retry button would be better (Phase 6 screen, not changed in Phase 8).
 - Whether to commit the specification PDF under `docs/`.
 
 ### Important architecture decisions
@@ -425,6 +442,9 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 - Forms are mounted fresh each time they open (new React key), so they need no reset effect.
 - **One sale per confirmation, even with retries.** The device generates the sale UUID; `record_sale` returns the existing sale for a known id. After a network failure the app keeps that id and reuses it for "Réessayer". If the owner changes the sale after such a failure, the app first asks the server whether the earlier attempt was recorded: if yes it says so (number and total) instead of recording a second sale; the owner can then validate the changed sale on purpose. Implemented in `src/lib/sales/checkout.ts` (no React, fully unit-tested).
 - **Prices in a sale come from the device** (the price shown when the sale is made, so it also works for future offline sales); the server checks that each product belongs to the owner and that prices and quantities are within limits, and recomputes all totals. A deactivated product is not offered for sale in the app; the server still accepts it so that a sale prepared before the deactivation (later: offline) is not lost.
+- **Closings are snapshots.** `close_day` stores every figure computed by the database at closing time, plus the café name; the history and the PDF read only that snapshot, never the live sales, so a later product rename or price change does not alter a closing. The owner confirms exactly what is stored: the app sends the reviewed sales count, revenue and cancelled count, and the server refuses if they changed.
+- **Closings cannot change silently:** no update or delete (trigger), and a SHA-256 fingerprint of all stored figures checked by `closure_intact` on every read; a closing that fails the check is shown in red as "Clôture modifiée" and its PDF says so.
+- **PDF from HTML** with `expo-print` (no PDF library), A4 portrait, system fonts; the file is renamed `Cloture-AAAA-MM-JJ.pdf` before sharing.
 - **Cancellation never deletes:** `cancel_sale` marks the sale "cancelled" with the time and optional reason; it stays in history and every revenue/statistics function counts validated sales only. A sale of a closed day cannot be cancelled.
 
 ### Solutions already attempted
@@ -436,9 +456,7 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 
 The first item is the exact next task.
 
-1. **Phase 8 — Sales history filters** (not started; wait for the owner's go).
-   - *What:* in Historique (list, details and cancellation already exist since Phase 6): filters by date range (reuse `src/lib/stats/periods.ts` and `RangeSheet`), status (validées / annulées) and product, plus search by sale number; totals of the filtered list.
-   - *How to verify:* unit tests for the filters; SQL test that a filtered read stays limited to the owner; manual test against the real project with temporary test data.
-2. Optional: test Phases 4–7 on a phone with Expo Go (`npx expo start`, scan the QR code).
-3. Then Phases 9 to 11 in order (section E).
+1. **Phase 9** (not started; wait for the owner's go and scope). Pending from the earlier plan: sales history filters in Historique (date range reusing `src/lib/stats/periods.ts` and `RangeSheet`, status, product, search by sale number, totals of the filtered list).
+2. Recommended: test Phases 4–8 on a phone with Expo Go (`npx expo start`, scan the QR code), especially "Partager le rapport PDF" (native share sheet).
+3. Then Phases 10 and 11 (section E).
 

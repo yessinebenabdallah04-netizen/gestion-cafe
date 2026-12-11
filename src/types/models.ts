@@ -61,7 +61,13 @@ export type DailyClosure = {
   total_products_sold: number;
   total_transactions: number;
   cancelled_transactions: number;
+  /** Rounded half up (Phase 8). */
+  average_sale_millimes: Millimes;
   report: ProductStat[];
+  /** Café name, totals, products, categories and hours at closing time (Phase 8). */
+  snapshot: Record<string, unknown>;
+  /** SHA-256 of every stored figure; checked by the closure_intact computed field. */
+  integrity_sha256: string | null;
   closed_at: string;
 };
 

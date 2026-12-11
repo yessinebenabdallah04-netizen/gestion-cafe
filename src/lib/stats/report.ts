@@ -45,29 +45,29 @@ export class ReportFormatError extends Error {
 
 type Raw = Record<string, unknown>;
 
-function obj(value: unknown, what: string): Raw {
+export function obj(value: unknown, what: string): Raw {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ReportFormatError(`${what} manquant`);
   return value as Raw;
 }
 
-function list(value: unknown, what: string): unknown[] {
+export function list(value: unknown, what: string): unknown[] {
   if (!Array.isArray(value)) throw new ReportFormatError(`${what} manquant`);
   return value;
 }
 
 /** Non-negative safe integer (JSON numbers; bigint may also come as a string). */
-function int(value: unknown, what: string): number {
+export function int(value: unknown, what: string): number {
   const n = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
   if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0) throw new ReportFormatError(`${what} invalide`);
   return n;
 }
 
-function text(value: unknown, what: string): string {
+export function text(value: unknown, what: string): string {
   if (typeof value !== 'string') throw new ReportFormatError(`${what} invalide`);
   return value;
 }
 
-function totals(raw: unknown, what: string): Totals {
+export function parseTotals(raw: unknown, what: string): Totals {
   const o = obj(raw, what);
   return {
     revenue: int(o.revenue, `${what}.revenue`),
@@ -84,40 +84,52 @@ export function parseStatsReport(raw: unknown): StatsReport {
   return {
     from: text(o.from, 'from'),
     to: text(o.to, 'to'),
-    totals: totals(o.totals, 'totals'),
+    totals: parseTotals(o.totals, 'totals'),
     previous: {
-      ...totals(previous, 'previous'),
+      ...parseTotals(previous, 'previous'),
       from: text(previous.from, 'previous.from'),
       to: text(previous.to, 'previous.to'),
     },
-    days: list(o.days, 'days').map((d) => ({ ...totals(d, 'day'), date: text(obj(d, 'day').date, 'day.date') })),
-    hours: list(o.hours, 'hours').map((h) => {
-      const r = obj(h, 'hour');
-      return { hour: int(r.hour, 'hour'), revenue: int(r.revenue, 'hour.revenue'), sales: int(r.sales, 'hour.sales') };
-    }),
-    products: list(o.products, 'products').map((p) => {
-      const r = obj(p, 'product');
-      return {
-        id: text(r.id, 'product.id'),
-        name: text(r.name, 'product.name'),
-        category: text(r.category, 'product.category'),
-        active: r.active === true,
-        quantity: int(r.quantity, 'product.quantity'),
-        revenue: int(r.revenue, 'product.revenue'),
-        shareBp: int(r.share_bp, 'product.share_bp'),
-      };
-    }),
-    categories: list(o.categories, 'categories').map((c) => {
-      const r = obj(c, 'category');
-      return {
-        id: text(r.id, 'category.id'),
-        name: text(r.name, 'category.name'),
-        quantity: int(r.quantity, 'category.quantity'),
-        revenue: int(r.revenue, 'category.revenue'),
-        shareBp: int(r.share_bp, 'category.share_bp'),
-      };
-    }),
+    days: list(o.days, 'days').map((d) => ({ ...parseTotals(d, 'day'), date: text(obj(d, 'day').date, 'day.date') })),
+    hours: parseHourRows(o.hours),
+    products: parseProductRows(o.products),
+    categories: parseCategoryRows(o.categories),
   };
+}
+
+export function parseHourRows(raw: unknown): HourRow[] {
+  return list(raw, 'hours').map((h) => {
+    const r = obj(h, 'hour');
+    return { hour: int(r.hour, 'hour'), revenue: int(r.revenue, 'hour.revenue'), sales: int(r.sales, 'hour.sales') };
+  });
+}
+
+export function parseProductRows(raw: unknown): ProductRow[] {
+  return list(raw, 'products').map((p) => {
+    const r = obj(p, 'product');
+    return {
+      id: text(r.id, 'product.id'),
+      name: text(r.name, 'product.name'),
+      category: text(r.category, 'product.category'),
+      active: r.active === true,
+      quantity: int(r.quantity, 'product.quantity'),
+      revenue: int(r.revenue, 'product.revenue'),
+      shareBp: int(r.share_bp, 'product.share_bp'),
+    };
+  });
+}
+
+export function parseCategoryRows(raw: unknown): CategoryRow[] {
+  return list(raw, 'categories').map((c) => {
+    const r = obj(c, 'category');
+    return {
+      id: text(r.id, 'category.id'),
+      name: text(r.name, 'category.name'),
+      quantity: int(r.quantity, 'category.quantity'),
+      revenue: int(r.revenue, 'category.revenue'),
+      shareBp: int(r.share_bp, 'category.share_bp'),
+    };
+  });
 }
 
 // ---- KPIs ------------------------------------------------------------------

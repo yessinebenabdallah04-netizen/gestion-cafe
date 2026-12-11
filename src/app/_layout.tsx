@@ -44,6 +44,8 @@ function RootNavigator() {
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="produits" options={{ title: 'Produits' }} />
         <Stack.Screen name="cloture" options={{ title: 'Clôture de la journée' }} />
+        <Stack.Screen name="clotures/index" options={{ title: 'Historique des clôtures' }} />
+        <Stack.Screen name="clotures/[date]" options={{ title: 'Clôture' }} />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn}>
         <Stack.Screen name="login" options={{ headerShown: false }} />
