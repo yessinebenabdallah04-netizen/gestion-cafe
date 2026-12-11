@@ -15,6 +15,8 @@ type ButtonProps = {
   disabled?: boolean;
   loading?: boolean;
   fullWidth?: boolean;
+  /** Spoken label when the visible one is not enough (e.g. "−"). */
+  accessibilityLabel?: string;
 };
 
 const variantStyles = {
@@ -32,13 +34,14 @@ export function Button({
   disabled = false,
   loading = false,
   fullWidth = false,
+  accessibilityLabel,
 }: ButtonProps) {
   const v = variantStyles[variant];
   const inactive = disabled || loading;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ disabled: inactive, busy: loading }}
       onPress={onPress}
       disabled={inactive}

@@ -4,7 +4,7 @@
 > Every development session must start by reading it completely and end by updating it.
 > It must always describe the **real, verified** state of the codebase, not the planned one.
 
-**Last updated:** 2026-12-12 · **Source of truth:** the local folder `C:\Users\MSI\Desktop\gestion-cafe` on the owner's PC, backed up to GitHub `main` · **Current phase:** Phase 10 done (offline mode and synchronisation verified on the real Supabase project) · **Next task:** Phase 11, after the owner's go (see [J. Next Steps](#j-next-steps))
+**Last updated:** 2026-12-12 · **Source of truth:** the local folder `C:\Users\MSI\Desktop\gestion-cafe` on the owner's PC, backed up to GitHub `main` · **Current phase:** Phase 11 done (notifications and reminders; unit-tested and checked in the web build, not yet on a physical phone) · **Next task:** Phase 12, after the owner's go (see [J. Next Steps](#j-next-steps))
 
 ---
 
@@ -205,8 +205,35 @@ The full architecture, folder tree, decisions, data model, sync strategy, test p
 
 **How to test offline mode.** On a phone with Expo Go: open Vente once online, turn on airplane mode, make sales (they show "En attente"), close and reopen the app (they are still there), turn airplane mode off (they synchronise in order; Historique and Accueil update). On the web: DevTools → Network → Offline. Automated: `npx jest src/lib/offline` and `npm run test:db` (`offline_sync_test.sql`). No database migration was needed for Phase 10.
 
+### Notifications and reminders (Phase 11)
+**Architecture.** Local notifications only, with `expo-notifications` (no push service, no server, no token, no background task). Code in `src/lib/notifications/`:
+- `prefs.ts` — preferences and defaults; `rules.ts` — what to notify and when (pure, no Expo import); `controller.ts` — applies the rules with a platform and a key/value store (tested with fakes); `platform.ts` / `expoPlatform.ts` — the system API (Android channels "Synchronisation des ventes" and "Rappels", scheduling, foreground handler, taps); `NotificationsProvider.tsx` — mounted under `OfflineProvider`, watches the device's sales and keeps reminders planned.
+- Settings card: `src/components/notifications/NotificationSettingsCard.tsx` in Paramètres.
+
+**What is notified** (never an amount, product name or other sale detail):
+- *Synchronisation terminée — N ventes synchronisées.* — sales that had waited (saved offline, or sent at least 2 min after being made) once the server confirmed them. Sales sent right away are not announced (the Vente screen already confirmed them). A stored "already announced up to" time prevents repeats, also after a restart; the first time on a device it starts from now.
+- *Action requise — Une vente n'a pas pu être synchronisée. Consultez les détails.* (or "N ventes…", with the total to check) — each refused sale announced once (ids kept on the device). The sale itself is never changed, deleted or retried.
+- *Ventes en attente* — one reminder per oldest waiting sale, planned 2 h after it was saved; cancelled as soon as nothing waits (a short network cut never reminds). If the 2 h passed while notifications were off, one reminder is shown when they are turned on (not during a running synchronisation).
+- *Rappel — Pensez à effectuer la clôture journalière.* — at the chosen Africa/Tunis time (default 22:00, 15-minute steps), planned as dated notifications for today and the next 6 days (renewed each time the app opens or comes back), whatever the phone's own time zone. Not for a day already closed (checked with the server when online, and right after a closing in the app), never in the past, one per day. It only opens Clôture; closing stays a deliberate action.
+- While the app is open, a pending reminder is dropped if nothing waits or a synchronisation is running, and a closing reminder if the day was closed meanwhile.
+
+**Settings** (Paramètres → Notifications): Notifications globales, Notifications de synchronisation (success + Action requise), Rappels de ventes en attente, Rappel de clôture journalière, Heure du rappel de clôture. Stored per owner on the device (SQLite `meta`, key `notif_prefs:<owner>`) and restored after a restart. Defaults: master switch **off** (nothing is asked until the owner turns it on), the four options on, 22:00. Not sent to Supabase: notifications are a property of each phone (permission, schedule), and the database has no place for them (no migration added for this).
+
+**Permission.** Never asked when the app opens. The card explains the benefit; turning on "Notifications globales" creates the Android channels, then asks the system **once** (stored, so it is never asked again after a refusal). Refused or blocked: the switch stays off, a French message explains it and "Ouvrir les réglages du téléphone" opens the system settings. If the permission is removed later, the card says so and nothing is sent. Turning notifications off, or signing out, cancels every planned reminder. The app works the same without notifications.
+
+**Tap navigation.** Sync, Action requise and pending notifications open Synchronisation; the closing reminder opens Clôture on its day (today or earlier, otherwise today). Any other data is ignored. Handled when the app was closed (last response read at start-up), in the background or open; navigation waits for a signed-in owner (protected screens).
+
+**Platform limits (honest).**
+- Local notifications remind; they do not synchronise. Sales are only sent while the app runs (Phase 10); there is no background synchronisation.
+- Closing reminders are planned 7 days ahead: if the app is not opened for more than a week, they stop until it is opened again. A day closed from another device is only known when this app next talks to the server, so that day's reminder may still appear (it is dropped if the app is open).
+- The pending reminder is planned when sales are waiting while the app runs; if the phone is restarted, Android normally keeps scheduled notifications, but some manufacturers' battery savers can delay or drop them. Delivery time is "best effort" (no exact-alarm permission requested).
+- Android 13+ asks the notification permission; iOS may answer "provisional". Push notifications are not used, so Expo Go is enough (local notifications are supported there).
+- On the web, notifications are not available; the card says so.
+
+**How to test notifications.** On an Android phone with Expo Go (`npx expo start`, scan the QR code): Paramètres → turn on "Notifications globales" (the system asks once) → set the closing reminder 15 min ahead → put the app in the background and wait. Offline sales: airplane mode, sell, come back online after more than 2 min → "Synchronisation terminée". Tap each notification to check the screen it opens. Automated: `npx jest src/lib/notifications`.
+
 ### Main dependencies (installed)
-`expo ~58.1.2`, `expo-router ~58.0.35`, `react-native 0.88.2`, `react 19.3.0`, `@expo/vector-icons ^15.0.2`, `react-native-safe-area-context`, `react-native-screens`, `react-native-gesture-handler`, `react-native-reanimated`, `expo-crypto ~58.0.9` (device-generated sale UUIDs, Phase 6), `expo-print ~58.0.9`, `expo-sharing ~58.0.24` (config plugin added to `app.json`) and `expo-file-system ~58.0.17` (closing PDF, Phase 8), `expo-sqlite ~58.0.18` (local database, also used by the Supabase session storage) and `expo-network ~58.0.6` (connection state, Phase 10). Dev: `typescript ~6.0.3`, `jest ^30`, `jest-expo ~58.0.16`, `eslint ^9`, `eslint-config-expo ~58.0.4`.
+`expo ~58.1.2`, `expo-router ~58.0.35`, `react-native 0.88.2`, `react 19.3.0`, `@expo/vector-icons ^15.0.2`, `react-native-safe-area-context`, `react-native-screens`, `react-native-gesture-handler`, `react-native-reanimated`, `expo-crypto ~58.0.9` (device-generated sale UUIDs, Phase 6), `expo-print ~58.0.9`, `expo-sharing ~58.0.24` (config plugin added to `app.json`) and `expo-file-system ~58.0.17` (closing PDF, Phase 8), `expo-sqlite ~58.0.18` (local database, also used by the Supabase session storage) `expo-network ~58.0.6` (connection state, Phase 10) and `expo-notifications ~58.1.11` (local notifications, config plugin in `app.json`, Phase 11). Dev: `typescript ~6.0.3`, `jest ^30`, `jest-expo ~58.0.16`, `eslint ^9`, `eslint-config-expo ~58.0.4`.
 
 ---
 
@@ -247,13 +274,15 @@ gestion-cafe/
     ├── components/stats/   BarChart, KpiGrid, ChangeBadge, PeriodSelector, RangeSheet, ProductPerformance, CategoryPerformance, ShareRow
     ├── components/closing/ ClosingSummaryView, ClosingDetails, ConfirmCloseSheet, DayNavigator, CafeNameCard
     ├── components/offline/ SyncStatusBar (+ PendingSalesNote), LocalSaleList, LocalSaleSheet
+    ├── components/notifications/ NotificationSettingsCard (Phase 11)
     ├── lib/                money.ts, dates.ts, errors.ts, supabase.ts, supabase-config.ts (+ tests)
     │   ├── auth/           AuthProvider.tsx, messages.ts (+ test)
     │   ├── catalog/        validation.ts, api.ts, useCatalog.ts (+ tests)
     │   ├── sales/          cart.ts, messages.ts, filters.ts, api.ts, useSales.ts (+ tests)
     │   ├── stats/          periods.ts, report.ts, api.ts, messages.ts, useStatsReport.ts, useFocusRefresh.ts (+ tests)
     │   ├── closing/        closing.ts, api.ts, pdf.ts, share.ts, messages.ts, useKeyedData.ts, useClosings.ts (+ tests)
-    │   └── offline/        sqlDb, schema, store, classify, sync, status, text, catalogSource, expoDb, testDb, OfflineProvider, useSaleCatalog (+ tests)
+    │   ├── offline/        sqlDb, schema, store, classify, sync, status, text, catalogSource, expoDb, testDb, OfflineProvider, useSaleCatalog (+ tests)
+    │   └── notifications/  prefs, rules, controller, platform, expoPlatform, NotificationsProvider (+ tests)
     └── types/models.ts     Row types of the database tables
     └── theme/              colors.ts, spacing.ts, typography.ts
 ```
@@ -277,7 +306,8 @@ Legend: `[x]` implemented **and verified** · `[ ]` not done. Phases follow the 
 - [x] **Phase 8** — Daily closing and PDF reports. Verified on the real Supabase project with the owner account (2026-12-11), with temporary "TEST P8" products, 7 sales and a "TEST P8" café name: 10 Dec reviewed in the app (11.500 DT, 3 sales, 1 cancelled not counted, 6 items, average 3.833 DT, sales at 00:30 and 23:30 Tunis included, the 00:30 sale of 11 Dec not) and closed; the stored closing matched, integrity check passed. A second closing (409, `23505`), a future date, a new sale and a cancellation on the closed day, and any update / delete / insert of a closing by the owner were refused. A sale recorded while the confirmation sheet was open made the closing refuse ("les ventes ont changé"), refresh the figures (4.300 DT, 3 sales) and close only after a new review. A product renamed after the closing kept its old name in the closing. History listed both closings; each opened read-only. The PDF of today's closing was generated from the real data (café name, date, times, DT amounts, product and category tables). A forced change made in a rolled-back SQL transaction was detected by `closure_intact`. Network failure showed the error state and "Réessayer" recovered; the anon key alone was refused (401). A sale on the closed day from the Vente screen showed "La journée du 2026-12-11 est déjà clôturée". Test data and test café name removed afterwards. Not yet tested on a physical phone (native share sheet untested).
 - [x] **Phase 9** — Advanced sales history and filters. Verified on the real Supabase project with the owner account (2026-12-11), with temporary "TEST P9" products (one renamed, repriced and deactivated after its sales) and 7 sales from 30 Nov to 11 Dec, one cancelled, 30 Nov closed. 16 filter combinations through the API matched figures worked out by hand (e.g. all: 6 completed, 1 cancelled, 23.000 DT, 12 items, average 3.833 DT; week 07–11/12: 4 / 1 / 18.500 DT / 9 / 4.625 DT; week + completed + Express: only n° 7, 3.750 DT; the deactivated product: n° 6 and n° 2, its 4 units at the historical 2.000 DT = 8.000 DT). Tunis boundaries: the sale at 00:30 on Monday 7 Dec is in that week, the one at 23:30 on Sunday 6 Dec is not, and a custom range ending on 6 Dec includes it. In the app at 375 px: every preset, custom dates (start after end, future end and 31/11 refused), status, product, sale number search (n° 5 found, n° 99 "Aucune vente n° 99", letters refused, no request while typing), combined filters with removable chips, "Réinitialiser les filtres" back to all 7 sales, sale details (Tunis time, historical lines, cancellation reason), closed-day sale without the cancel button (and `cancel_sale` refused by the server, P0001), error state and "Réessayer" after a simulated network failure. Isolation: the anon key alone is refused (401) for the three functions; a different signed-in owner (simulated in a rolled-back SQL transaction) sees 0 sales, 0 products and a zero summary. Accueil, Clôture and Historique des clôtures still showed the same data. Test data removed afterwards. The 20 000-sale performance test ran in PGlite only, not on the real project.
 - [x] **Phase 10** — Offline mode and synchronisation. Verified on the real Supabase project with the owner account (2026-12-12, just after midnight Tunis time), web build at 375 px, with temporary "TEST P10" products: an online sale (5.250 DT) went through the local queue and was confirmed as n° 1; with the connection cut (browser offline + Supabase requests failing) Vente showed "Hors ligne" and the products from the device copy, and two sales showed "Vente enregistrée sur cet appareil — En attente de synchronisation." (6.750 DT and 1.500 DT), listed in Historique under "Sur cet appareil — non synchronisées" and not counted; after a full page reload (restart) both were still pending and synchronised automatically in order as n° 2 and n° 3 with their original ids, times, names, prices and totals (server total = local total). Sending one of them twice more gave back n° 2 and the count stayed 3. A third offline sale (3.750 DT) waited while the day was closed on the server; on reconnection it became "Action requise" with "La journée du 12/12/2026 est déjà clôturée…", kept unchanged on the device, not resent by "Synchroniser maintenant", not counted (Accueil 13.500 DT, 3 sales, 7 items, note "1 vente … n'est pas comptée"). An online sale on the closed day was also refused and kept as "Action requise". Historique showed no duplicate and the Phase 9 search still worked; the anon key alone was refused (401) for `sales` and `record_sale`. Test data removed afterwards (server and the browser's local database). Not tested on a physical phone.
-- [ ] **Phase 11** — Testing, bug fixing, final validation (Android and iOS devices)
+- [x] **Phase 11** — Notifications and smart reminders (owner's Phase 11 brief, 2026-12-12; the earlier plan listed final validation here). Verified by 34 unit tests (permission granted / denied / blocked / unavailable, master and individual switches, sync success once and never replayed, quiet for immediate sales, Action requise once with counts, pending reminder planned / cancelled / not repeated / not during a sync, closing reminder at Tunis time incl. the midnight boundary, closed day, disabled, time change, idempotent scheduling, cancel on sign-out, tap routes incl. invalid data, foreground filtering, offline planning, preferences restored after restart). Web build: Paramètres shows the notification card as unavailable in the browser and no permission is asked at start-up; the other screens still load. Android JS bundle export and expo-doctor (20/20) pass. **Not yet tested on a physical phone** (no device was connected): permission prompt, display, taps and background delivery are untested.
+- [ ] **Phase 12** — To be defined by the owner (e.g. final testing and validation on Android and iOS devices)
 
 Every screen shows real data from Supabase; no fake or hard-coded figures.
 
@@ -287,14 +317,14 @@ Every screen shows real data from Supabase; no fake or hard-coded figures.
 
 | Item | Status |
 |---|---|
-| **Current phase** | Phase 10 complete; Phase 11 next (not started, waiting for the owner) |
-| **Last completed task** | Phase 10 offline mode and synchronisation, verified on the real Supabase project (2026-12-12) |
+| **Current phase** | Phase 11 complete; Phase 12 next (not started, waiting for the owner) |
+| **Last completed task** | Phase 11 notifications and reminders (2026-12-12; unit tests and web build, no physical device yet) |
 | **Current task** | None in progress |
 | **Current blockers** | None |
 | **Known bugs** | None known |
-| **Latest successful tests** | On the owner's PC (Windows 11), 2026-12-12: `npm run typecheck` 0 errors, `npm run lint` 0 problems, `npm test` 19 suites / 243 tests passed, `npm run test:db` 283/283 SQL checks passed (PGlite) |
-| **Latest build status** | `npx expo export --platform web` succeeded on the owner's PC (2026-12-12, Phase 10, includes the SQLite wasm). Web dev build tested by hand against the real Supabase project with the owner signed in (Phases 4–10), including a 375 px phone viewport. Earlier (cloud copy) `npx expo export` succeeded for android and ios. Not yet run on a physical device |
-| **Last Git commit** | See `git log -1` ("feat: Phase 10 offline mode and synchronisation"), pushed to GitHub `main` |
+| **Latest successful tests** | On the owner's PC (Windows 11), 2026-12-12: `npm run typecheck` 0 errors, `npm run lint` 0 problems, `npm test` 20 suites / 277 tests passed, `npm run test:db` 283/283 SQL checks passed (PGlite), `npx expo-doctor` 20/20 |
+| **Latest build status** | `npx expo export --platform web` succeeded on the owner's PC (2026-12-12, Phase 11, includes the SQLite wasm); `npx expo export --platform android` (JS bundle) succeeded too. Web dev build tested by hand against the real Supabase project with the owner signed in (Phases 4–10), including a 375 px phone viewport. Earlier (cloud copy) `npx expo export` succeeded for android and ios. Not yet run on a physical device |
+| **Last Git commit** | See `git log -1` ("feat: Phase 11 notifications and reminders"), pushed to GitHub `main` |
 
 ---
 
@@ -428,6 +458,16 @@ Chronological, newest last. Never delete earlier entries.
 - **Checks:** typecheck 0 errors, lint 0 problems, 243/243 unit tests, 283/283 SQL checks, web export OK.
 - **Remaining work:** Phase 11.
 
+### 2026-12-12 — Session 12: Phase 11 notifications and smart reminders
+- **Notifications:** sync success (only for sales that waited), Action requise (once per refused sale), pending-sales reminder after 2 h, daily closing reminder at a chosen Tunis time; local only, no sale details in the text; taps open Synchronisation or Clôture (validated data only). Details in section C.
+- **Settings:** new "Notifications" card in Paramètres (global, synchronisation, pending reminders, closing reminder, time), stored per owner on the device, master switch off by default; permission asked once, on the owner's action, with an explanation; refusal handled with a link to the phone settings.
+- **Other changes:** `OfflineProvider` exposes a small device key/value store (`kv`); Clôture tells the notifications that the day is closed; `Button` accepts an optional `accessibilityLabel`; `app.json` adds the `expo-notifications` plugin (green accent).
+- **Dependency:** `expo-notifications ~58.1.11` (installed with `npx expo install`).
+- **Tests:** `src/lib/notifications/notifications.test.ts` (34). No database change, no new SQL test.
+- **Checks:** typecheck 0 errors, lint 0 problems, 277/277 unit tests, 283/283 SQL checks, web export and Android bundle export OK, expo-doctor 20/20.
+- **Not done:** physical-device test (no Android device or adb on the PC during the session).
+- **Remaining work:** Phase 12, to be defined by the owner.
+
 ---
 
 ## H. Business Rules
@@ -466,7 +506,8 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 
 ### Technical limitations
 - PostgreSQL is not installed on the owner's PC: SQL tests run there with PGlite (`npm run test:db`), which is real PostgreSQL in WebAssembly but with a stub `auth` schema, not Supabase itself.
-- App icon and splash image are still the Expo template placeholders.
+- App icon and splash image are still the Expo template placeholders. The Android notification icon is the default (no white monochrome icon yet).
+- Notifications (Phase 11) are untested on a physical phone; see the platform limits in section C.
 - Not yet tested on a physical Android or iOS device (only bundle exports and a web render). Offline mode was tested on the web only (simulated offline); the native SQLite file and real airplane-mode transitions are untested.
 - A sale marked "Action requise" stays on the device (never deleted, never resent); there is no button yet to archive it once the owner has dealt with it.
 - Sales saved on a device are sent only by that device, after a sign-in with the same account; if the app is uninstalled or its data cleared before synchronisation, those sales are lost (nothing else holds them).
@@ -521,6 +562,6 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 
 The first item is the exact next task.
 
-1. **Phase 11** (not started; wait for the owner's go): testing, bug fixing, final validation on Android and iOS devices (section E).
-2. Recommended before or during Phase 11: test Phases 4–10 on a phone with Expo Go (`npx expo start`, scan the QR code), especially airplane mode during sales and "Partager le rapport PDF" (native share sheet).
+1. **Phase 12** (not started; wait for the owner's go and brief).
+2. Recommended: test Phases 4–11 on an Android phone with Expo Go (`npx expo start`, scan the QR code): airplane mode during sales, notifications (permission, closing reminder, taps), "Partager le rapport PDF" (native share sheet).
 

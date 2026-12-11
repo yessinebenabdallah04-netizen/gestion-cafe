@@ -5,6 +5,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { LoadingState } from '@/components/ui';
 import { AuthProvider, useAuth } from '@/lib/auth/AuthProvider';
+import { NotificationsProvider } from '@/lib/notifications/NotificationsProvider';
 import { OfflineProvider } from '@/lib/offline/OfflineProvider';
 import { colors } from '@/theme';
 
@@ -14,7 +15,9 @@ export default function RootLayout() {
       <StatusBar style="dark" />
       <AuthProvider>
         <OfflineProvider>
-          <RootNavigator />
+          <NotificationsProvider>
+            <RootNavigator />
+          </NotificationsProvider>
         </OfflineProvider>
       </AuthProvider>
     </SafeAreaProvider>

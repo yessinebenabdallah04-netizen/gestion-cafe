@@ -7,6 +7,7 @@ import { ConfirmCloseSheet } from '@/components/closing/ConfirmCloseSheet';
 import { DayNavigator } from '@/components/closing/DayNavigator';
 import { AppText, Button, Card, EmptyState, ErrorState, LoadingState, Notice, Screen } from '@/components/ui';
 import { closeDay, fetchClosingDay, type ClosingDay } from '@/lib/closing/api';
+import { useNotificationsOptional } from '@/lib/notifications/NotificationsProvider';
 import { isEmptySummary } from '@/lib/closing/closing';
 import { CLOSING_MESSAGES, closingErrorKind, closingErrorMessage } from '@/lib/closing/messages';
 import { useKeyedData } from '@/lib/closing/useKeyedData';
@@ -33,6 +34,7 @@ export default function ClosingScreen() {
 
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
+  const notifications = useNotificationsOptional();
   const [closeError, setCloseError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: 'success' | 'info'; message: string } | null>(null);
 
@@ -47,6 +49,7 @@ export default function ClosingScreen() {
     setCloseError(null);
     try {
       const closing = await closeDay(data.summary);
+      notifications?.dayClosed(closing.date); // no closing reminder for a closed day
       replace({ status: 'closed', closing, cafeName: data.cafeName });
       setConfirming(false);
       setNotice({ tone: 'success', message: CLOSING_MESSAGES.closed });

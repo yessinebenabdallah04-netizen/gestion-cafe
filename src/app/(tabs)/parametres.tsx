@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { View, StyleSheet } from 'react-native';
 
 import { CafeNameCard } from '@/components/closing/CafeNameCard';
+import { NotificationSettingsCard } from '@/components/notifications/NotificationSettingsCard';
 import { AppText, Button, Card, Notice, Screen } from '@/components/ui';
 import { BUSINESS_TIMEZONE } from '@/lib/dates';
 import { CURRENCY_LABEL } from '@/lib/money';
@@ -33,6 +34,7 @@ export default function SettingsScreen() {
         </View>
       </Card>
       <CafeNameCard />
+      <NotificationSettingsCard />
       <Card tone="muted">
         <AppText variant="subheading">Préférences</AppText>
         <AppText color="textSecondary">Devise : dinar tunisien ({CURRENCY_LABEL})</AppText>

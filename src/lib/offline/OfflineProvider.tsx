@@ -58,6 +58,8 @@ type OfflineContextValue = {
   syncNow: () => Promise<void>;
   saveCatalog: (catalog: { categories: Category[]; products: Product[] }) => Promise<void>;
   loadCatalog: () => Promise<store.CachedCatalog | null>;
+  /** Small settings stored on this device (Phase 11 notification preferences); null until the database is open. */
+  kv: { get: (key: string) => Promise<string | null>; set: (key: string, value: string) => Promise<void> } | null;
 };
 
 const OfflineContext = createContext<OfflineContextValue | null>(null);
@@ -273,6 +275,10 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     () => (db && ownerId ? localSales.filter((s) => s.ownerId === ownerId) : []),
     [db, ownerId, localSales],
   );
+  const kv = useMemo(
+    () => (db ? { get: (key: string) => store.getMeta(db, key), set: (key: string, value: string) => store.setMeta(db, key, value) } : null),
+    [db],
+  );
   const summary = useMemo(() => (visibleSales.length ? summarizeQueue(visibleSales) : EMPTY_SUMMARY), [visibleSales]);
   const authError = lastFailure?.kind === 'auth' ? lastFailure : null;
   const state = syncState({ online, syncing, summary, authError });
@@ -294,8 +300,9 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       syncNow,
       saveCatalog,
       loadCatalog,
+      kv,
     }),
-    [db, dbError, online, syncing, state, summary, visibleSales, lastSyncAt, lastFailure, clockOffsetMs, syncVersion, recordSale, syncNow, saveCatalog, loadCatalog],
+    [db, dbError, online, syncing, state, summary, visibleSales, lastSyncAt, lastFailure, clockOffsetMs, syncVersion, recordSale, syncNow, saveCatalog, loadCatalog, kv],
   );
 
   return <OfflineContext.Provider value={value}>{children}</OfflineContext.Provider>;
