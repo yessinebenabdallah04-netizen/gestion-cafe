@@ -4,6 +4,7 @@ import { View, StyleSheet } from 'react-native';
 import { AppText, Button, Card, Screen } from '@/components/ui';
 import { BUSINESS_TIMEZONE } from '@/lib/dates';
 import { CURRENCY_LABEL } from '@/lib/money';
+import { isSupabaseConfigured } from '@/lib/supabase';
 import { spacing } from '@/theme';
 
 export default function SettingsScreen() {
@@ -25,6 +26,14 @@ export default function SettingsScreen() {
         <AppText color="textSecondary">Devise : dinar tunisien ({CURRENCY_LABEL})</AppText>
         <AppText color="textSecondary">Fuseau horaire : {BUSINESS_TIMEZONE}</AppText>
         <AppText color="textSecondary">Langue : français</AppText>
+      </Card>
+      <Card>
+        <AppText variant="subheading">Serveur</AppText>
+        <AppText color={isSupabaseConfigured ? 'primary' : 'textSecondary'}>
+          {isSupabaseConfigured
+            ? 'Supabase configuré'
+            : 'Supabase non configuré : ajoutez vos clés publiques dans .env'}
+        </AppText>
       </Card>
     </Screen>
   );
