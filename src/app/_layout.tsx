@@ -5,6 +5,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { LoadingState } from '@/components/ui';
 import { AuthProvider, useAuth } from '@/lib/auth/AuthProvider';
+import { OfflineProvider } from '@/lib/offline/OfflineProvider';
 import { colors } from '@/theme';
 
 export default function RootLayout() {
@@ -12,7 +13,9 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <StatusBar style="dark" />
       <AuthProvider>
-        <RootNavigator />
+        <OfflineProvider>
+          <RootNavigator />
+        </OfflineProvider>
       </AuthProvider>
     </SafeAreaProvider>
   );
@@ -46,6 +49,7 @@ function RootNavigator() {
         <Stack.Screen name="cloture" options={{ title: 'Clôture de la journée' }} />
         <Stack.Screen name="clotures/index" options={{ title: 'Historique des clôtures' }} />
         <Stack.Screen name="clotures/[date]" options={{ title: 'Clôture' }} />
+        <Stack.Screen name="synchronisation" options={{ title: 'Synchronisation' }} />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn}>
         <Stack.Screen name="login" options={{ headerShown: false }} />

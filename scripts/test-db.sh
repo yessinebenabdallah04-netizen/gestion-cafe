@@ -10,6 +10,6 @@ createdb "$DB"
 trap 'dropdb --if-exists "$DB"' EXIT
 psql -q -v ON_ERROR_STOP=1 -d "$DB" -f supabase/tests/00_local_auth_stub.sql
 for f in supabase/migrations/*.sql; do psql -q -v ON_ERROR_STOP=1 -d "$DB" -f "$f"; done
-for t in schema_test auth_test catalog_test sales_test stats_test closing_test history_test; do
+for t in schema_test auth_test catalog_test sales_test stats_test closing_test history_test offline_sync_test; do
   psql -q -o /dev/null -v ON_ERROR_STOP=1 -d "$DB" -f "supabase/tests/$t.sql" 2>&1 | sed -E "s/^psql:[^ ]+ NOTICE:  //"
 done

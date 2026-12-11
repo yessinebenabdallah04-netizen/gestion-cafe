@@ -3,10 +3,11 @@ import { useState } from 'react';
 import { View, StyleSheet } from 'react-native';
 
 import { CafeNameCard } from '@/components/closing/CafeNameCard';
-import { AppText, Button, Card, Screen } from '@/components/ui';
+import { AppText, Button, Card, Notice, Screen } from '@/components/ui';
 import { BUSINESS_TIMEZONE } from '@/lib/dates';
 import { CURRENCY_LABEL } from '@/lib/money';
 import { useAuth } from '@/lib/auth/AuthProvider';
+import { useOffline } from '@/lib/offline/OfflineProvider';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { spacing } from '@/theme';
 
@@ -22,6 +23,9 @@ export default function SettingsScreen() {
           </Link>
           <Link href="/cloture" asChild>
             <Button label="Clôture de la journée" variant="secondary" icon="lock-closed-outline" fullWidth />
+          </Link>
+          <Link href="/synchronisation" asChild>
+            <Button label="Synchronisation" variant="secondary" icon="sync-outline" fullWidth />
           </Link>
           <Link href="/clotures" asChild>
             <Button label="Historique des clôtures" variant="secondary" icon="time-outline" fullWidth />
@@ -49,6 +53,8 @@ export default function SettingsScreen() {
 
 function AccountCard() {
   const { session, signOut } = useAuth();
+  const { summary } = useOffline();
+  const unsynced = summary.pending + summary.rejected;
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,6 +77,12 @@ function AccountCard() {
       {confirming ? (
         <View style={styles.actions}>
           <AppText>Se déconnecter de cet appareil ?</AppText>
+          {unsynced > 0 ? (
+            <Notice
+              tone="danger"
+              message={`${unsynced > 1 ? `${unsynced} ventes ne sont` : '1 vente n’est'} pas encore sur le serveur. Elles restent enregistrées sur cet appareil, mais ne seront envoyées qu’après une nouvelle connexion avec ce compte. Synchronisez d’abord si possible.`}
+            />
+          ) : null}
           <Button
             label="Confirmer la déconnexion"
             variant="danger"

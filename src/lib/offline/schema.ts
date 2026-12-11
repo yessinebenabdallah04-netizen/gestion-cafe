@@ -1,0 +1,106 @@
+/**
+ * Local SQLite schema, versioned with PRAGMA user_version. Each migration runs
+ * once, in its own transaction; a new version only appends a migration.
+ *
+ * Stored: a copy of the owner's categories and products (read-only cache) and
+ * the sales made on this device with their lines and synchronisation state.
+ * Never stored: passwords, access or refresh tokens, keys, e-mail addresses.
+ * Money is in integer millimes (SQLite INTEGER is 64-bit).
+ */
+import type { SqlDb } from './sqlDb';
+
+export const MIGRATIONS: readonly string[] = [
+  // Version 1 (Phase 10)
+  `
+  CREATE TABLE meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+
+  CREATE TABLE cached_categories (
+    owner_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    sort_order INTEGER NOT NULL,
+    PRIMARY KEY (owner_id, id)
+  );
+
+  CREATE TABLE cached_products (
+    owner_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    category_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    price_millimes INTEGER NOT NULL CHECK (price_millimes > 0),
+    is_active INTEGER NOT NULL CHECK (is_active IN (0, 1)),
+    PRIMARY KEY (owner_id, id)
+  );
+
+  CREATE TABLE catalog_cache_info (
+    owner_id TEXT PRIMARY KEY,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE local_sales (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    seq INTEGER NOT NULL UNIQUE,
+    sold_at TEXT NOT NULL,
+    business_date TEXT NOT NULL,
+    total_millimes INTEGER NOT NULL CHECK (total_millimes > 0),
+    item_count INTEGER NOT NULL CHECK (item_count > 0),
+    status TEXT NOT NULL CHECK (status IN ('pending', 'syncing', 'synced', 'rejected')),
+    created_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_attempt_at TEXT,
+    next_attempt_at TEXT,
+    last_error_code TEXT,
+    last_error_message TEXT,
+    synced_at TEXT,
+    server_sale_number INTEGER,
+    server_business_date TEXT,
+    server_total_millimes INTEGER
+  );
+  CREATE INDEX local_sales_queue_idx ON local_sales (owner_id, status, seq);
+
+  CREATE TABLE local_sale_items (
+    id TEXT PRIMARY KEY,
+    sale_id TEXT NOT NULL REFERENCES local_sales (id) ON DELETE CASCADE,
+    line_no INTEGER NOT NULL,
+    product_id TEXT NOT NULL,
+    product_name TEXT NOT NULL CHECK (length(product_name) BETWEEN 1 AND 80),
+    unit_price_millimes INTEGER NOT NULL CHECK (unit_price_millimes > 0 AND unit_price_millimes <= 10000000),
+    quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 999),
+    subtotal_millimes INTEGER NOT NULL,
+    CHECK (subtotal_millimes = quantity * unit_price_millimes),
+    UNIQUE (sale_id, line_no),
+    UNIQUE (sale_id, product_id)
+  );
+  `,
+];
+
+export const SCHEMA_VERSION = MIGRATIONS.length;
+
+/** Brings the local database to the latest version. Safe to call at every start. */
+export async function migrate(db: SqlDb): Promise<number> {
+  await db.exec('PRAGMA foreign_keys = ON');
+  const row = await db.first<{ user_version: number }>('PRAGMA user_version');
+  const current = row?.user_version ?? 0;
+  if (current > SCHEMA_VERSION) {
+    throw new Error(`Base locale plus récente que l’application (version ${current}).`);
+  }
+  for (let version = current; version < SCHEMA_VERSION; version++) {
+    await db.transaction(async (tx) => {
+      for (const statement of splitStatements(MIGRATIONS[version])) await tx.run(statement);
+      await tx.run(`PRAGMA user_version = ${version + 1}`);
+    });
+  }
+  return SCHEMA_VERSION;
+}
+
+function splitStatements(sql: string): string[] {
+  return sql
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}

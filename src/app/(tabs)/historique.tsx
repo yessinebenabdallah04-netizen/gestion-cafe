@@ -2,12 +2,17 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
+import { LocalSaleList } from '@/components/offline/LocalSaleList';
+import { LocalSaleSheet } from '@/components/offline/LocalSaleSheet';
+import { SyncStatusBar } from '@/components/offline/SyncStatusBar';
 import { HistoryFilterSheet } from '@/components/sales/HistoryFilterSheet';
 import { HistorySummaryCard } from '@/components/sales/HistorySummaryCard';
 import { SaleDetailSheet } from '@/components/sales/SaleDetailSheet';
 import { AppText, Button, Card, EmptyState, ErrorState, LoadingState, Notice, Screen } from '@/components/ui';
 import { toBusinessDate } from '@/lib/dates';
 import { formatMillimes } from '@/lib/money';
+import { useOffline } from '@/lib/offline/OfflineProvider';
+import type { LocalSale } from '@/lib/offline/store';
 import * as api from '@/lib/sales/api';
 import {
   activeFilterCount,
@@ -39,6 +44,8 @@ export default function HistoryScreen() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [searchError, setSearchError] = useState<string | null>(null);
+  const offline = useOffline();
+  const [selectedLocal, setSelectedLocal] = useState<LocalSale | null>(null);
 
   // New sales (and a new day after midnight) appear when the owner comes back to this tab.
   const { refresh } = history;
@@ -52,6 +59,12 @@ export default function HistoryScreen() {
   );
 
   const days = useMemo(() => groupSalesByDay(history.sales), [history.sales]);
+  // Sales made on this device and not yet confirmed by the server (pending or refused).
+  // A sale already in the server list is shown there only (no duplicate).
+  const unsynced = useMemo(() => {
+    const onServer = new Set(history.sales.map((s) => s.id));
+    return offline.localSales.filter((s) => s.status !== 'synced' && !onServer.has(s.id));
+  }, [offline.localSales, history.sales]);
   const chips = activeFilters(filters, today);
   const filtered = !isDefaultFilters(filters);
 
@@ -157,6 +170,28 @@ export default function HistoryScreen() {
         </View>
       ) : null}
 
+      <SyncStatusBar onlyWhenNeeded />
+
+      {unsynced.length > 0 ? (
+        filtered ? (
+          <AppText variant="caption" color="textSecondary">
+            {unsynced.length > 1
+              ? `${unsynced.length} ventes enregistrées sur cet appareil ne sont pas encore sur le serveur : elles ne sont ni filtrées ni comptées ici.`
+              : '1 vente enregistrée sur cet appareil n’est pas encore sur le serveur : elle n’est ni filtrée ni comptée ici.'}
+          </AppText>
+        ) : (
+          <View style={styles.day}>
+            <View style={styles.dayHeader}>
+              <AppText variant="subheading">Sur cet appareil — non synchronisées</AppText>
+              <AppText variant="caption" color="textSecondary">
+                Pas encore confirmées par le serveur : non comptées dans le résumé ci-dessous.
+              </AppText>
+            </View>
+            <LocalSaleList sales={unsynced} onOpen={setSelectedLocal} />
+          </View>
+        )
+      ) : null}
+
       <HistorySummaryCard
         summary={summary.data}
         error={summary.error}
@@ -220,6 +255,14 @@ export default function HistoryScreen() {
         }}
         onReset={resetFilters}
       />
+
+      {selectedLocal ? (
+        <LocalSaleSheet
+          key={selectedLocal.id}
+          sale={offline.localSales.find((s) => s.id === selectedLocal.id) ?? selectedLocal}
+          onClose={() => setSelectedLocal(null)}
+        />
+      ) : null}
 
       {selected ? (
         <SaleDetailSheet

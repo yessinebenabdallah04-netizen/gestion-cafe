@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import { PendingSalesNote, SyncStatusBar } from '@/components/offline/SyncStatusBar';
 import { BarChart } from '@/components/stats/BarChart';
 import { KpiGrid } from '@/components/stats/KpiGrid';
 import { ShareRow } from '@/components/stats/ShareRow';
@@ -39,6 +40,7 @@ export default function HomeScreen() {
       subtitle={capitalizeFirst(formatBusinessDateFr(today))}
       onRefresh={refresh}
       refreshing={refreshing}>
+      <SyncStatusBar onlyWhenNeeded />
       {loading ? (
         <LoadingState message="Chargement du tableau de bord…" />
       ) : error || !report || !kpis ? (
@@ -54,6 +56,7 @@ export default function HomeScreen() {
           <AppText variant="caption" color="textSecondary">
             {STATS_MESSAGES.grossRevenue}
           </AppText>
+          <PendingSalesNote />
 
           {isEmptyReport(report) ? (
             <Card>

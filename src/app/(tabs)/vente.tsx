@@ -3,11 +3,15 @@ import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { SyncStatusBar } from '@/components/offline/SyncStatusBar';
 import { CartSheet } from '@/components/sales/CartSheet';
 import { ProductTile } from '@/components/sales/ProductTile';
 import { AppText, Button, Chip, EmptyState, ErrorState, LoadingState, Notice } from '@/components/ui';
-import { useCatalog } from '@/lib/catalog/useCatalog';
+import { formatDateTimeFr } from '@/lib/dates';
 import { formatMillimes } from '@/lib/money';
+import { useOffline } from '@/lib/offline/OfflineProvider';
+import { clockWarning } from '@/lib/offline/status';
+import { useSaleCatalog } from '@/lib/offline/useSaleCatalog';
 import {
   addProduct,
   cartItemCount,
@@ -20,14 +24,15 @@ import {
   type Cart,
 } from '@/lib/sales/cart';
 import { itemCountLabel, saleRecordedMessage } from '@/lib/sales/messages';
-import { useCheckout } from '@/lib/sales/useCheckout';
 import { colors, spacing } from '@/theme';
 
 const MAX_CONTENT_WIDTH = 960;
 
 export default function SaleScreen() {
-  const catalog = useCatalog();
-  const { submit, submitting } = useCheckout();
+  // Server products when online, the copy saved on this device otherwise (Phase 10).
+  const catalog = useSaleCatalog();
+  const offline = useOffline();
+  const [submitting, setSubmitting] = useState(false);
   const { width } = useWindowDimensions();
 
   const [rawCart, setRawCart] = useState<Cart>(EMPTY_CART);
@@ -36,6 +41,7 @@ export default function SaleScreen() {
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [rejection, setRejection] = useState<string | null>(null);
 
   // New or edited products appear when the owner comes back to this tab.
   const { refresh } = catalog;
@@ -84,16 +90,34 @@ export default function SaleScreen() {
   }
 
   async function confirm() {
-    const result = await submit(cart);
-    if (result.ok) {
+    if (submitting) return; // one sale per confirmation
+    setSubmitting(true);
+    try {
+      // Saved on this device first, then sent to the server (see OfflineProvider).
+      const result = await offline.recordSale(cart);
+      if (!result.ok) {
+        setCheckoutError(result.message);
+        return;
+      }
       setRawCart(EMPTY_CART);
       setSheetOpen(false);
       setCheckoutError(null);
       setNotice(null);
-      setSuccess(saleRecordedMessage(result.sale));
-      return;
+      setRejection(null);
+      setSuccess(null);
+      const { sale } = result;
+      if (result.state === 'synced' && sale.serverSaleNumber !== null) {
+        setSuccess(saleRecordedMessage({ sale_number: sale.serverSaleNumber, total_millimes: sale.totalMillimes }));
+      } else if (result.state === 'rejected') {
+        setRejection(
+          `Vente refusée par le serveur (${formatMillimes(sale.totalMillimes)}) : ${sale.lastErrorMessage ?? ''} Détails dans Synchronisation.`,
+        );
+      } else {
+        setSuccess(`Vente enregistrée sur cet appareil — En attente de synchronisation. · ${formatMillimes(sale.totalMillimes)}`);
+      }
+    } finally {
+      setSubmitting(false);
     }
-    if ('message' in result) setCheckoutError(result.message);
   }
 
   if (catalog.loading && catalog.products.length === 0) {
@@ -125,7 +149,18 @@ export default function SaleScreen() {
           <AppText color="textSecondary">Touchez un produit pour l’ajouter à la vente.</AppText>
         </View>
 
+        <SyncStatusBar />
+        {catalog.source === 'cache' ? (
+          <Notice
+            tone="info"
+            message={`Hors ligne : produits et prix enregistrés sur cet appareil${
+              catalog.cacheUpdatedAt ? ` (mis à jour le ${formatDateTimeFr(new Date(catalog.cacheUpdatedAt))})` : ''
+            }. Les ventes seront envoyées au retour de la connexion.`}
+          />
+        ) : null}
+        <Notice tone="info" message={clockWarning(offline.clockOffsetMs)} />
         <Notice tone="success" message={success} onDismiss={() => setSuccess(null)} />
+        <Notice tone="danger" message={rejection} onDismiss={() => setRejection(null)} />
         <Notice tone="info" message={removedNotice ?? notice} onDismiss={() => setNotice(null)} />
 
         {activeProducts.length === 0 ? (

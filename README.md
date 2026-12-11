@@ -4,7 +4,7 @@
 > Every development session must start by reading it completely and end by updating it.
 > It must always describe the **real, verified** state of the codebase, not the planned one.
 
-**Last updated:** 2026-12-11 · **Source of truth:** the local folder `C:\Users\MSI\Desktop\gestion-cafe` on the owner's PC, backed up to GitHub `main` · **Current phase:** Phase 9 done (sales history filters verified on the real Supabase project) · **Next task:** Phase 10, after the owner's go (see [J. Next Steps](#j-next-steps))
+**Last updated:** 2026-12-12 · **Source of truth:** the local folder `C:\Users\MSI\Desktop\gestion-cafe` on the owner's PC, backed up to GitHub `main` · **Current phase:** Phase 10 done (offline mode and synchronisation verified on the real Supabase project) · **Next task:** Phase 11, after the owner's go (see [J. Next Steps](#j-next-steps))
 
 ---
 
@@ -124,7 +124,7 @@ The café owner **manually registers every product sold**. From those records th
 
 The full architecture, folder tree, decisions, data model, sync strategy, test plan and risks are in **[docs/architecture.md](docs/architecture.md)**. Summary:
 
-### Frontend (implemented: Phases 1–2, 4–9)
+### Frontend (implemented: Phases 1–2, 4–10)
 - Expo SDK 58 (managed workflow, React Native 0.88, React 19.3), TypeScript strict, `@/` alias to `src/`.
 - Expo Router: root stack (`src/app/_layout.tsx`) with bottom tabs Accueil, Vente, Stats, Historique, Paramètres, plus stack screens Produits, Clôture, Historique des clôtures (`clotures/index`) and one closing (`clotures/[date]`).
 - Design system in `src/theme` (palette, spacing, typography) and `src/components/ui` (AppText, Button, Card, Screen, StatCard, Empty/Loading/Error states). Styling with `StyleSheet` and theme tokens, **not NativeWind** (see section I).
@@ -169,23 +169,57 @@ The full architecture, folder tree, decisions, data model, sync strategy, test p
 4. Copy `.env.example` to `.env` and fill `EXPO_PUBLIC_SUPABASE_URL` (*Project Settings → Data API*) and `EXPO_PUBLIC_SUPABASE_ANON_KEY` (*Project Settings → API Keys*: publishable key, or legacy anon key). Never the secret / service_role key. Restart with `npx expo start -c`.
 5. *Authentication → Users → Add user → Create new user*: the owner's email and password, "Auto Confirm User" ticked. Create it **after** step 2 so the profile and 6 default categories are created automatically.
 
-### Offline and sync (planned: Phase 10)
-- SQLite first, then an idempotent sync queue that upserts on the device UUID, so retries never duplicate a sale.
+### Offline mode and synchronisation (Phase 10)
+**Architecture.** Every confirmed sale, online or offline, is first written to a local SQLite database on the device (`expo-sqlite`, file `cafemanager-offline.db`), in one transaction, then sent to the server by a persistent queue. There is no second sale path: the Phase 6 `checkout.ts` / `useCheckout.ts` were replaced by this queue (same guarantee, now also across app restarts). Code in `src/lib/offline/`:
+- `sqlDb.ts` — tiny SQL interface (run / all / first / transaction with BEGIN IMMEDIATE … COMMIT / ROLLBACK, all statements serialised), so the same code runs on `expo-sqlite` (`expoDb.ts`) and on Node's `node:sqlite` in the tests (`testDb.ts`).
+- `schema.ts` — versioned schema (`PRAGMA user_version`, one transaction per migration; add a new entry to `MIGRATIONS` for a change, never edit an old one).
+- `store.ts` — catalog cache, sale queue (validation, integer totals, Tunis business date, snapshots), queue states.
+- `classify.ts` — what to do with a server answer (retry, wait for sign-in, or "Action requise"), French messages, retry delays.
+- `sync.ts` — the synchronisation engine (no React).
+- `OfflineProvider.tsx` — connection (`expo-network`), triggers, `recordSale`, `syncNow`; `useSaleCatalog.ts` / `catalogSource.ts` — Vente products online or from the device; `status.ts` — the displayed state.
+
+**SQLite schema (version 1).** No password, access token or key is stored there (the Supabase session stays in the Supabase client's own storage); the only personal data is the owner id (a UUID) that separates two accounts on one device.
+- `meta(key, value)` — device id (random UUID), last successful sync per owner, measured clock offset.
+- `cached_categories(owner_id, id, name, sort_order)`, `cached_products(owner_id, id, category_id, name, price_millimes, is_active)`, `catalog_cache_info(owner_id, updated_at)` — the last valid catalog downloaded from Supabase, replaced in one transaction (an invalid download is refused and the previous copy kept).
+- `local_sales(id, owner_id, device_id, seq, sold_at, business_date, total_millimes, item_count, status, created_at, attempts, last_attempt_at, next_attempt_at, last_error_code, last_error_message, synced_at, server_sale_number, server_business_date, server_total_millimes)` — `id` is the sale UUID generated before saving and reused for every attempt; `seq` keeps the order; `status` is `pending`, `syncing`, `synced` or `rejected`.
+- `local_sale_items(id, sale_id, line_no, product_id, product_name, unit_price_millimes, quantity, subtotal_millimes)` — name and price snapshots at sale time; CHECK constraints repeat the Phase 6 limits (quantity 1–999, price 1 millime–10 000 DT, name 1–80 characters, subtotal = quantity × price, one line per product, 50 lines at most checked before saving).
+
+**Synchronisation workflow.**
+1. Vente → review → "Confirmer et enregistrer": the sale (UUID, Tunis date, integer totals, snapshots) is saved locally and queued in one transaction. If the app closes now, the sale is still there.
+2. Online: the queue is sent right away (`record_sale`, the existing server function); the screen says "Vente n° … enregistrée" only once the server has answered. Offline: "Vente enregistrée sur cet appareil — En attente de synchronisation."
+3. The queue runs at start-up, when the connection comes back, when the app returns to the foreground, every 15 s while sales wait, after each sale and with "Synchroniser maintenant" (Synchronisation screen). One run at a time; sales go in the order they were made.
+4. A sale is marked `synced` only after the server returned it; the server's number, date and total are stored (a total different from the local one would be reported). Synchronised sales are kept 30 days on the device, then removed (they are on the server).
+5. Network error or no answer within 20 s: the sale stays `pending` with the same id; retry after 10 s, 30 s, 1 min, 2 min, 5 min, 10 min, then every 30 min ("Erreur de synchronisation" after 5 failed attempts). A sale waiting for its delay holds back the later ones (order kept); the manual button tries again at once.
+6. A run interrupted by a crash or a restart (`syncing`) goes back to `pending` at the next start and is sent again; `record_sale` returns the existing sale for a known id, so nothing is duplicated.
+7. After a successful run Accueil, Statistiques and Historique refresh (`syncVersion`).
+
+**Conflict handling.** The server stays the authority: `record_sale` recomputes the Tunis business date from `sold_at`, refuses closed days (Phase 8), future dates, unknown products and invalid lines, and applies RLS. The app never changes a sale's date, amount, names or prices to make it pass.
+- Refused by the server (closed day `P0001`, validation `22023`, unknown product `23503`, id of another owner `23505`, other constraint errors) → `rejected`, shown as **Action requise** with the server's reason in French, all original data kept and viewable (Synchronisation and Historique), never sent again automatically or by "Synchroniser maintenant" (the server would refuse in the same way), never counted in revenue, never deleted.
+- **Offline sale whose date is rejected:** if the device clock was more than 10 minutes ahead, the server refuses the sale as dated in the future; if its Tunis day has been closed in the meantime, the server refuses it as a closed day. In both cases the sale stays on the device as "Action requise" with its original date and amount; the owner decides what to do (for example record a new sale on an open day). The app measures the device clock against the server's receipt time and warns when it is more than 5 minutes off.
+- Session expired (`28000`, `42501`, `PGRST301`/`303`): the queue stops, sales stay `pending`, "Action requise: reconnectez-vous"; they go out after the next sign-in with the same account. Sign-out warns when sales are not yet on the server.
+- Owner isolation: each sale and the cached catalog carry the owner id; only the signed-in owner's sales are shown and sent.
+
+**Offline catalog.** Online, Vente loads products from Supabase and saves the copy; offline (or if the server fails), it shows the copy with "Hors ligne : produits et prix enregistrés sur cet appareil (mis à jour le …)". No copy yet → "Connectez-vous à Internet une première fois…". Products and categories are read-only offline; offline cancellation, closing and PDF are not available (they need the server).
+
+**Web setup.** `expo-sqlite` on the web needs the wasm asset type and the COOP/COEP headers: `metro.config.js` (dev server) and the `expo-router` plugin `headers` in `app.json` (hosting).
+
+**How to test offline mode.** On a phone with Expo Go: open Vente once online, turn on airplane mode, make sales (they show "En attente"), close and reopen the app (they are still there), turn airplane mode off (they synchronise in order; Historique and Accueil update). On the web: DevTools → Network → Offline. Automated: `npx jest src/lib/offline` and `npm run test:db` (`offline_sync_test.sql`). No database migration was needed for Phase 10.
 
 ### Main dependencies (installed)
-`expo ~58.1.2`, `expo-router ~58.0.35`, `react-native 0.88.2`, `react 19.3.0`, `@expo/vector-icons ^15.0.2`, `react-native-safe-area-context`, `react-native-screens`, `react-native-gesture-handler`, `react-native-reanimated`, `expo-crypto ~58.0.9` (device-generated sale UUIDs, Phase 6), `expo-print ~58.0.9`, `expo-sharing ~58.0.24` (config plugin added to `app.json`) and `expo-file-system ~58.0.17` (closing PDF, Phase 8). Dev: `typescript ~6.0.3`, `jest ^30`, `jest-expo ~58.0.16`, `eslint ^9`, `eslint-config-expo ~58.0.4`.
+`expo ~58.1.2`, `expo-router ~58.0.35`, `react-native 0.88.2`, `react 19.3.0`, `@expo/vector-icons ^15.0.2`, `react-native-safe-area-context`, `react-native-screens`, `react-native-gesture-handler`, `react-native-reanimated`, `expo-crypto ~58.0.9` (device-generated sale UUIDs, Phase 6), `expo-print ~58.0.9`, `expo-sharing ~58.0.24` (config plugin added to `app.json`) and `expo-file-system ~58.0.17` (closing PDF, Phase 8), `expo-sqlite ~58.0.18` (local database, also used by the Supabase session storage) and `expo-network ~58.0.6` (connection state, Phase 10). Dev: `typescript ~6.0.3`, `jest ^30`, `jest-expo ~58.0.16`, `eslint ^9`, `eslint-config-expo ~58.0.4`.
 
 ---
 
 ## D. Project Structure
 
-**Current real structure (2026-12-11, Phase 9):**
+**Current real structure (2026-12-12, Phase 10):**
 
 ```
 gestion-cafe/
 ├── README.md               Project memory (this file)
 ├── AGENTS.md               Expo guidance for AI coding agents (from the Expo template)
 ├── app.json                Expo config: CaféManager, bundle id tn.cafemanager.app
+├── metro.config.js         wasm assets + COOP/COEP headers for expo-sqlite on the web (Phase 10)
 ├── package.json            Scripts: start, android, ios, web, typecheck, lint, test, check, test:db, test:db:pg
 ├── tsconfig.json           Strict TypeScript, "@/*" -> src/*
 ├── eslint.config.js        eslint-config-expo flat config
@@ -197,7 +231,7 @@ gestion-cafe/
 ├── scripts/test-db.sh      Same on a real local PostgreSQL: npm run test:db:pg
 ├── supabase/
 │   ├── migrations/         SQL schema, RLS and functions
-│   └── tests/              Local auth stub (mimics Supabase default grants), schema_test.sql, auth_test.sql, catalog_test.sql, sales_test.sql, stats_test.sql, closing_test.sql, history_test.sql
+│   └── tests/              Local auth stub (mimics Supabase default grants), schema_test.sql, auth_test.sql, catalog_test.sql, sales_test.sql, stats_test.sql, closing_test.sql, history_test.sql, offline_sync_test.sql
 └── src/
     ├── app/                Expo Router screens
     │   ├── _layout.tsx     Root stack, AuthProvider, protected routes
@@ -205,18 +239,21 @@ gestion-cafe/
     │   ├── (tabs)/         _layout, index (Accueil, Phase 7), vente (Phase 6), statistiques (Phase 7), historique (Phases 6, 9), parametres
     │   ├── produits.tsx    Products and categories (Phase 5)
     │   ├── cloture.tsx     Daily closing (Phase 8)
-    │   └── clotures/       index (closing history), [date] (one closing) (Phase 8)
+    │   ├── clotures/       index (closing history), [date] (one closing) (Phase 8)
+    │   └── synchronisation.tsx  Sync status, queue, "Synchroniser maintenant" (Phase 10)
     ├── components/ui/      Design-system components (+ TextField, Chip, FormSheet, Notice)
     ├── components/catalog/ ProductForm, CategoryForm, DeleteButton, FormError
     ├── components/sales/   ProductTile, QuantityStepper, CartSheet, SaleDetailSheet, HistoryFilterSheet, HistorySummaryCard
     ├── components/stats/   BarChart, KpiGrid, ChangeBadge, PeriodSelector, RangeSheet, ProductPerformance, CategoryPerformance, ShareRow
     ├── components/closing/ ClosingSummaryView, ClosingDetails, ConfirmCloseSheet, DayNavigator, CafeNameCard
+    ├── components/offline/ SyncStatusBar (+ PendingSalesNote), LocalSaleList, LocalSaleSheet
     ├── lib/                money.ts, dates.ts, errors.ts, supabase.ts, supabase-config.ts (+ tests)
     │   ├── auth/           AuthProvider.tsx, messages.ts (+ test)
     │   ├── catalog/        validation.ts, api.ts, useCatalog.ts (+ tests)
-    │   ├── sales/          cart.ts, checkout.ts, messages.ts, filters.ts, api.ts, useCheckout.ts, useSales.ts (+ tests)
+    │   ├── sales/          cart.ts, messages.ts, filters.ts, api.ts, useSales.ts (+ tests)
     │   ├── stats/          periods.ts, report.ts, api.ts, messages.ts, useStatsReport.ts, useFocusRefresh.ts (+ tests)
-    │   └── closing/        closing.ts, api.ts, pdf.ts, share.ts, messages.ts, useKeyedData.ts, useClosings.ts (+ tests)
+    │   ├── closing/        closing.ts, api.ts, pdf.ts, share.ts, messages.ts, useKeyedData.ts, useClosings.ts (+ tests)
+    │   └── offline/        sqlDb, schema, store, classify, sync, status, text, catalogSource, expoDb, testDb, OfflineProvider, useSaleCatalog (+ tests)
     └── types/models.ts     Row types of the database tables
     └── theme/              colors.ts, spacing.ts, typography.ts
 ```
@@ -239,7 +276,7 @@ Legend: `[x]` implemented **and verified** · `[ ]` not done. Phases follow the 
 - [x] **Phase 7** — Dashboard and statistics. Verified on the real Supabase project with the owner account (2026-12-11), with temporary "TEST P7" products and 8 sales over 4 dates (one cancelled): every figure on Accueil and Statistiques matched the expected values computed by hand (today 11.750 DT, 2 sales, average 5.875 DT, +56,7 % vs yesterday; week 19.250 DT vs 10.000 DT; month 29.250 DT vs 15.000 DT for 1–11 Nov; 1 Nov–11 Dec 44.250 DT with weekly chart); the cancelled sale was excluded everywhere; a product without sales was listed at zero; a sale recorded in Vente appeared on Accueil when coming back; future end date refused; network failure showed the error state and "Réessayer" recovered; the anon key alone was refused (401, permission denied). Checked at phone size (375 px) and desktop width. Test data removed afterwards. Not yet tested on a physical phone.
 - [x] **Phase 8** — Daily closing and PDF reports. Verified on the real Supabase project with the owner account (2026-12-11), with temporary "TEST P8" products, 7 sales and a "TEST P8" café name: 10 Dec reviewed in the app (11.500 DT, 3 sales, 1 cancelled not counted, 6 items, average 3.833 DT, sales at 00:30 and 23:30 Tunis included, the 00:30 sale of 11 Dec not) and closed; the stored closing matched, integrity check passed. A second closing (409, `23505`), a future date, a new sale and a cancellation on the closed day, and any update / delete / insert of a closing by the owner were refused. A sale recorded while the confirmation sheet was open made the closing refuse ("les ventes ont changé"), refresh the figures (4.300 DT, 3 sales) and close only after a new review. A product renamed after the closing kept its old name in the closing. History listed both closings; each opened read-only. The PDF of today's closing was generated from the real data (café name, date, times, DT amounts, product and category tables). A forced change made in a rolled-back SQL transaction was detected by `closure_intact`. Network failure showed the error state and "Réessayer" recovered; the anon key alone was refused (401). A sale on the closed day from the Vente screen showed "La journée du 2026-12-11 est déjà clôturée". Test data and test café name removed afterwards. Not yet tested on a physical phone (native share sheet untested).
 - [x] **Phase 9** — Advanced sales history and filters. Verified on the real Supabase project with the owner account (2026-12-11), with temporary "TEST P9" products (one renamed, repriced and deactivated after its sales) and 7 sales from 30 Nov to 11 Dec, one cancelled, 30 Nov closed. 16 filter combinations through the API matched figures worked out by hand (e.g. all: 6 completed, 1 cancelled, 23.000 DT, 12 items, average 3.833 DT; week 07–11/12: 4 / 1 / 18.500 DT / 9 / 4.625 DT; week + completed + Express: only n° 7, 3.750 DT; the deactivated product: n° 6 and n° 2, its 4 units at the historical 2.000 DT = 8.000 DT). Tunis boundaries: the sale at 00:30 on Monday 7 Dec is in that week, the one at 23:30 on Sunday 6 Dec is not, and a custom range ending on 6 Dec includes it. In the app at 375 px: every preset, custom dates (start after end, future end and 31/11 refused), status, product, sale number search (n° 5 found, n° 99 "Aucune vente n° 99", letters refused, no request while typing), combined filters with removable chips, "Réinitialiser les filtres" back to all 7 sales, sale details (Tunis time, historical lines, cancellation reason), closed-day sale without the cancel button (and `cancel_sale` refused by the server, P0001), error state and "Réessayer" after a simulated network failure. Isolation: the anon key alone is refused (401) for the three functions; a different signed-in owner (simulated in a rolled-back SQL transaction) sees 0 sales, 0 products and a zero summary. Accueil, Clôture and Historique des clôtures still showed the same data. Test data removed afterwards. The 20 000-sale performance test ran in PGlite only, not on the real project.
-- [ ] **Phase 10** — Offline mode and synchronisation (SQLite, idempotent queue)
+- [x] **Phase 10** — Offline mode and synchronisation. Verified on the real Supabase project with the owner account (2026-12-12, just after midnight Tunis time), web build at 375 px, with temporary "TEST P10" products: an online sale (5.250 DT) went through the local queue and was confirmed as n° 1; with the connection cut (browser offline + Supabase requests failing) Vente showed "Hors ligne" and the products from the device copy, and two sales showed "Vente enregistrée sur cet appareil — En attente de synchronisation." (6.750 DT and 1.500 DT), listed in Historique under "Sur cet appareil — non synchronisées" and not counted; after a full page reload (restart) both were still pending and synchronised automatically in order as n° 2 and n° 3 with their original ids, times, names, prices and totals (server total = local total). Sending one of them twice more gave back n° 2 and the count stayed 3. A third offline sale (3.750 DT) waited while the day was closed on the server; on reconnection it became "Action requise" with "La journée du 12/12/2026 est déjà clôturée…", kept unchanged on the device, not resent by "Synchroniser maintenant", not counted (Accueil 13.500 DT, 3 sales, 7 items, note "1 vente … n'est pas comptée"). An online sale on the closed day was also refused and kept as "Action requise". Historique showed no duplicate and the Phase 9 search still worked; the anon key alone was refused (401) for `sales` and `record_sale`. Test data removed afterwards (server and the browser's local database). Not tested on a physical phone.
 - [ ] **Phase 11** — Testing, bug fixing, final validation (Android and iOS devices)
 
 Every screen shows real data from Supabase; no fake or hard-coded figures.
@@ -250,14 +287,14 @@ Every screen shows real data from Supabase; no fake or hard-coded figures.
 
 | Item | Status |
 |---|---|
-| **Current phase** | Phase 9 complete; Phase 10 next (not started, waiting for the owner) |
-| **Last completed task** | Phase 9 sales history filters, verified on the real Supabase project (2026-12-11) |
+| **Current phase** | Phase 10 complete; Phase 11 next (not started, waiting for the owner) |
+| **Last completed task** | Phase 10 offline mode and synchronisation, verified on the real Supabase project (2026-12-12) |
 | **Current task** | None in progress |
 | **Current blockers** | None |
 | **Known bugs** | None known |
-| **Latest successful tests** | On the owner's PC (Windows 11), 2026-12-11: `npm run typecheck` 0 errors, `npm run lint` 0 problems, `npm test` 17 suites / 214 tests passed, `npm run test:db` 258/258 SQL checks passed (PGlite) |
-| **Latest build status** | `npx expo export --platform web` succeeded on the owner's PC (2026-12-11, Phase 9). Web dev build tested by hand against the real Supabase project with the owner signed in (Phases 4–9), including a 375 px phone viewport. Earlier (cloud copy) `npx expo export` succeeded for android and ios. Not yet run on a physical device |
-| **Last Git commit** | See `git log -1` ("feat: Phase 9 sales history filters"), pushed to GitHub `main` |
+| **Latest successful tests** | On the owner's PC (Windows 11), 2026-12-12: `npm run typecheck` 0 errors, `npm run lint` 0 problems, `npm test` 19 suites / 243 tests passed, `npm run test:db` 283/283 SQL checks passed (PGlite) |
+| **Latest build status** | `npx expo export --platform web` succeeded on the owner's PC (2026-12-12, Phase 10, includes the SQLite wasm). Web dev build tested by hand against the real Supabase project with the owner signed in (Phases 4–10), including a 375 px phone viewport. Earlier (cloud copy) `npx expo export` succeeded for android and ios. Not yet run on a physical device |
+| **Last Git commit** | See `git log -1` ("feat: Phase 10 offline mode and synchronisation"), pushed to GitHub `main` |
 
 ---
 
@@ -380,6 +417,17 @@ Chronological, newest last. Never delete earlier entries.
 - **Checks:** typecheck 0 errors, lint 0 problems, 214/214 unit tests, 258/258 SQL checks, web export OK.
 - **Remaining work:** Phases 10 and 11.
 
+### 2026-12-12 — Session 11: Phase 10 offline mode and synchronisation
+- **Offline:** local SQLite database (versioned schema, transactions), catalog copy for Vente, every sale saved on the device first and sent by a persistent, ordered, idempotent queue (same UUID on every attempt, 20 s timeout, growing retry delays, restart-safe), conflicts kept as "Action requise" and never resent automatically. Details in section C.
+- **Screens:** status bar (Vente always; Accueil and Historique when something is not synchronised) opening the new Synchronisation screen (connection, state, pending / to check / recently synchronised counts, last successful sync, clock warning, "Synchroniser maintenant", the sales with read-only details); Historique lists the device's unsynchronised sales apart (no duplicate once synchronised, not counted, not filtered); Accueil and Statistiques say how many sales are not yet counted; Paramètres links to Synchronisation and warns before sign-out.
+- **Removed:** `src/lib/sales/checkout.ts`, `useCheckout.ts` and `checkout.test.ts` (Phase 6 one-shot sending), replaced by the queue.
+- **Dependencies:** `expo-network` (installed with `npx expo install`); `metro.config.js` and `app.json` headers for SQLite on the web.
+- **Tests:** `store.test.ts` (12: schema without secrets, catalog copy and rollback, snapshots and millimes, Tunis date, invalid sales, rollback, duplicate id, persistence after reopening the file, owners, interrupted runs, pruning, device id), `sync.test.ts` (15: order, synced only after the answer, repeated runs, network cut, timeout then retry without duplicate, restart during a run, closed day, unknown product, validation, expired session, owner isolation, clock ahead, 40 sales, delays), `status.test.ts` (10: states, counts, messages, catalog source). SQL `offline_sync_test.sql` (25 checks against `record_sale`: same sale sent three times = one sale, totals and snapshots, Tunis date from `sold_at`, clock ahead, closed day, direct insert refused, deactivated / deleted product, limits, other owner, no session, statistics).
+- **Database:** no migration (the existing `record_sale` already gives idempotency and every check).
+- **Live test with the owner account:** see section E. Cleanup: only the "TEST P10" data (the 12/12 closing unlocked inside one transaction, 3 sales and their lines, 2 products) and the browser's local test database; the account is back to 6 categories, 0 products, 0 sales, 0 closings.
+- **Checks:** typecheck 0 errors, lint 0 problems, 243/243 unit tests, 283/283 SQL checks, web export OK.
+- **Remaining work:** Phase 11.
+
 ---
 
 ## H. Business Rules
@@ -419,12 +467,15 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 ### Technical limitations
 - PostgreSQL is not installed on the owner's PC: SQL tests run there with PGlite (`npm run test:db`), which is real PostgreSQL in WebAssembly but with a stub `auth` schema, not Supabase itself.
 - App icon and splash image are still the Expo template placeholders.
-- Not yet tested on a physical Android or iOS device (only bundle exports and a web render).
+- Not yet tested on a physical Android or iOS device (only bundle exports and a web render). Offline mode was tested on the web only (simulated offline); the native SQLite file and real airplane-mode transitions are untested.
+- A sale marked "Action requise" stays on the device (never deleted, never resent); there is no button yet to archive it once the owner has dealt with it.
+- Sales saved on a device are sent only by that device, after a sign-in with the same account; if the app is uninstalled or its data cleared before synchronisation, those sales are lost (nothing else holds them).
+- Offline, Vente uses the prices of the last catalog copy; a price changed on the server meanwhile is not known until the next online load (the sale keeps the price that was shown, as in Phase 6).
+- Statistics, history, closing and PDF need the connection; offline they show their error state (Vente keeps working).
 - In the build environment `npx expo install` cannot reach `api.expo.dev`; use `EXPO_OFFLINE=1 npx expo install <pkg>` there. On your own computer the normal command works.
 
 ### Pending decisions
-- Closing behaviour on a second attempt: **refused** (unique constraint + `close_day` check under the per-owner lock). New sales and cancellations on a closed day are refused too; Phase 10 (offline) must sync pending sales before closing. There is no reopening: a closing is final; a controlled reopening only if the owner asks.
-- After a day is closed, the Vente screen shows the server message with the ISO date ("La journée du 2026-12-11 est déjà clôturée") and still offers "Réessayer"; a clearer French date and no retry button would be better (Phase 6 screen, not changed in Phase 8).
+- Closing behaviour on a second attempt: **refused** (unique constraint + `close_day` check under the per-owner lock). New sales and cancellations on a closed day are refused too; Phase 10: a sale still on a device when its day is closed is refused by the server and stays there as "Action requise" (synchronise before closing). There is no reopening: a closing is final; a controlled reopening only if the owner asks.
 - Whether to commit the specification PDF under `docs/`.
 
 ### Important architecture decisions
@@ -436,9 +487,9 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 - **Business day** computed with `Intl` in `Africa/Tunis`, independent of the device zone.
 - Product name and price snapshot on each sale line; device-generated UUIDs as sale primary keys, so `record_sale` is idempotent.
 - **Sales are written only through security-definer SQL functions**; clients have read-only access to `sales`, `sale_items`, `daily_closures`. Totals are recomputed on the server.
-- `sale_number` is assigned by the server per owner (sequential, locked per owner). Offline sales show a provisional number until synced.
+- `sale_number` is assigned by the server per owner (sequential, locked per owner). Offline sales show "Vente locale" + the start of their id until the server gives them a number.
 - Supabase session stored with `expo-sqlite/localStorage` (no extra AsyncStorage dependency; SQLite is needed for offline anyway).
-- **Auth:** email + password for one owner, created in the dashboard; no sign-up screen. Route protection with Expo Router `Stack.Protected`. Sign-out uses scope `local` so it works offline. Phase 10 must warn before sign-out if offline sales are not yet synced.
+- **Auth:** email + password for one owner, created in the dashboard; no sign-up screen. Route protection with Expo Router `Stack.Protected`. Sign-out uses scope `local` so it works offline, and warns when sales are not yet on the server (Phase 10).
 - **Charts without a library.** `react-native-gifted-charts` was planned, but simple bar charts built with views (`src/components/stats/BarChart.tsx`) cover the needs, add no dependency (no `react-native-svg`), work in Expo Go and on the web, and stay readable on a phone (bars share the width or scroll horizontally; tap a bar for its value).
 - **Statistics in one request:** `stats_report` (security invoker, RLS applies) returns totals, comparison, days, hours, products and categories as JSON. The app checks every number is a non-negative integer before showing it.
 - **Comparison periods:** a day is compared with the day before; a week or a month with the same days of the previous week or month (1–11 Dec vs 1–11 Nov, cut to the length of a shorter month); a custom range with the range of the same length just before. A period that contains today stops at today.
@@ -451,13 +502,14 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 - **Categories can be deleted only when empty**; the order is the `sort_order` column, changed with up/down buttons (new categories go last).
 - **Price cap 10 000 DT** per product, in the form and in the database, to catch amounts typed in millimes by mistake.
 - Forms are mounted fresh each time they open (new React key), so they need no reset effect.
-- **One sale per confirmation, even with retries.** The device generates the sale UUID; `record_sale` returns the existing sale for a known id. After a network failure the app keeps that id and reuses it for "Réessayer". If the owner changes the sale after such a failure, the app first asks the server whether the earlier attempt was recorded: if yes it says so (number and total) instead of recording a second sale; the owner can then validate the changed sale on purpose. Implemented in `src/lib/sales/checkout.ts` (no React, fully unit-tested).
-- **Prices in a sale come from the device** (the price shown when the sale is made, so it also works for future offline sales); the server checks that each product belongs to the owner and that prices and quantities are within limits, and recomputes all totals. A deactivated product is not offered for sale in the app; the server still accepts it so that a sale prepared before the deactivation (later: offline) is not lost.
+- **One sale per confirmation, even with retries.** The device generates the sale UUID; `record_sale` returns the existing sale for a known id. After a network failure the app keeps that id and reuses it for "Réessayer". Since Phase 10 each confirmed sale is saved on the device with its id first and the queue resends that same id until the server answers, so a lost answer, a retry or a restart never records it twice (`src/lib/offline/`).
+- **Prices in a sale come from the device** (the price shown when the sale is made, which is what makes offline sales possible); the server checks that each product belongs to the owner and that prices and quantities are within limits, and recomputes all totals. A deactivated product is not offered for sale in the app; the server still accepts it so that a sale prepared before the deactivation (later: offline) is not lost.
 - **Closings are snapshots.** `close_day` stores every figure computed by the database at closing time, plus the café name; the history and the PDF read only that snapshot, never the live sales, so a later product rename or price change does not alter a closing. The owner confirms exactly what is stored: the app sends the reviewed sales count, revenue and cancelled count, and the server refuses if they changed.
 - **Closings cannot change silently:** no update or delete (trigger), and a SHA-256 fingerprint of all stored figures checked by `closure_intact` on every read; a closing that fails the check is shown in red as "Clôture modifiée" and its PDF says so.
 - **PDF from HTML** with `expo-print` (no PDF library), A4 portrait, system fonts; the file is renamed `Cloture-AAAA-MM-JJ.pdf` before sharing.
 - **Cancellation never deletes:** `cancel_sale` marks the sale "cancelled" with the time and optional reason; it stays in history and every revenue/statistics function counts validated sales only. A sale of a closed day cannot be cancelled.
 - **History filters run in the database** (`filtered_sales`, `sales_history_summary`, security invoker): only one page of 30 sales and one small JSON summary travel, never the whole history; the summary covers every matching sale, not only the loaded page. A product filter keeps whole sales (all their lines); the summary then adds that product's own quantity and revenue so both readings are visible.
+- **Local-first sales (Phase 10):** one path for every sale (device first, then queue), so online and offline behave the same and a confirmed sale is never lost; pending sales are never mixed into server figures.
 - **Sale-number search on submit only**, not on each keystroke (no debounce timer needed, no wasted requests on a phone network).
 
 ### Solutions already attempted
@@ -469,7 +521,6 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 
 The first item is the exact next task.
 
-1. **Phase 10** (not started; wait for the owner's go): offline mode and synchronisation (section E).
-2. Recommended: test Phases 4–9 on a phone with Expo Go (`npx expo start`, scan the QR code), especially "Partager le rapport PDF" (native share sheet).
-3. Then Phase 11 (section E).
+1. **Phase 11** (not started; wait for the owner's go): testing, bug fixing, final validation on Android and iOS devices (section E).
+2. Recommended before or during Phase 11: test Phases 4–10 on a phone with Expo Go (`npx expo start`, scan the QR code), especially airplane mode during sales and "Partager le rapport PDF" (native share sheet).
 

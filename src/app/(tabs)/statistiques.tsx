@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import { PendingSalesNote } from '@/components/offline/SyncStatusBar';
 import { BarChart } from '@/components/stats/BarChart';
 import { CategoryPerformance } from '@/components/stats/CategoryPerformance';
 import { KpiGrid } from '@/components/stats/KpiGrid';
@@ -86,6 +87,7 @@ export default function StatisticsScreen() {
           <AppText variant="caption" color="textSecondary">
             {STATS_MESSAGES.grossRevenue}
           </AppText>
+          <PendingSalesNote />
 
           {isEmptyReport(report) ? (
             <Card>
