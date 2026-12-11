@@ -4,3 +4,6 @@ export * from './Card';
 export * from './Screen';
 export * from './StatCard';
 export * from './StateViews';
+export * from './Chip';
+export * from './FormSheet';
+export * from './TextField';
