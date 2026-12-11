@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
@@ -11,9 +12,11 @@ type StatCardProps = {
   value: string;
   icon: keyof typeof Ionicons.glyphMap;
   highlight?: boolean;
+  /** Optional line under the value (e.g. the comparison with the previous period). */
+  footer?: ReactNode;
 };
 
-export function StatCard({ label, value, icon, highlight = false }: StatCardProps) {
+export function StatCard({ label, value, icon, highlight = false, footer }: StatCardProps) {
   return (
     <Card tone={highlight ? 'muted' : 'default'} style={styles.card}>
       <View style={styles.iconWrap}>
@@ -25,6 +28,7 @@ export function StatCard({ label, value, icon, highlight = false }: StatCardProp
       <AppText variant={highlight ? 'amount' : 'heading'} accessibilityLabel={`${label} : ${value}`}>
         {value}
       </AppText>
+      {footer}
     </Card>
   );
 }

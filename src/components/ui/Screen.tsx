@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors, spacing } from '@/theme';
@@ -11,9 +11,12 @@ type ScreenProps = {
   subtitle?: string;
   children: ReactNode;
   scroll?: boolean;
+  /** Pull to refresh (scrolling screens only). */
+  onRefresh?: () => void;
+  refreshing?: boolean;
 };
 
-export function Screen({ title, subtitle, children, scroll = true }: ScreenProps) {
+export function Screen({ title, subtitle, children, scroll = true, onRefresh, refreshing = false }: ScreenProps) {
   const header = title ? (
     <View style={styles.header}>
       <AppText variant="title" accessibilityRole="header">
@@ -30,7 +33,18 @@ export function Screen({ title, subtitle, children, scroll = true }: ScreenProps
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
       {scroll ? (
-        <ScrollView contentContainerStyle={styles.content}>
+        <ScrollView
+          contentContainerStyle={styles.content}
+          refreshControl={
+            onRefresh ? (
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={onRefresh}
+                tintColor={colors.primary}
+                colors={[colors.primary]}
+              />
+            ) : undefined
+          }>
           {header}
           {children}
         </ScrollView>

@@ -21,6 +21,7 @@ const files = [
   'supabase/tests/auth_test.sql',
   'supabase/tests/catalog_test.sql',
   'supabase/tests/sales_test.sql',
+  'supabase/tests/stats_test.sql',
 ];
 
 // psql meta-commands (\set, \o, \echo) are not SQL: drop them.
