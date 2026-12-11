@@ -26,6 +26,7 @@
     "react-native-worklets": "0.13.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@react-native/jest-preset": "^0.88.2",
     "@types/jest": "^30.0.0",
     "@types/react": "~19.3.0",
@@ -44,7 +45,8 @@
     "typecheck": "tsc --noEmit",
     "test": "jest",
     "check": "npm run typecheck && npm run lint && npm test",
-    "test:db": "bash scripts/test-db.sh"
+    "test:db": "node scripts/test-db-lite.mjs",
+    "test:db:pg": "bash scripts/test-db.sh"
   },
   "private": true,
   "jest": {

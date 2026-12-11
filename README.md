@@ -4,7 +4,7 @@
 > Every development session must start by reading it completely and end by updating it.
 > It must always describe the **real, verified** state of the codebase, not the planned one.
 
-**Last updated:** 2026-12-11 · **Source of truth:** the local folder `C:\Users\MSI\Desktop\gestion-cafe` on the owner's PC, backed up to GitHub `main` · **Current phase:** Phase 3 done (Supabase schema and client) · **Next task:** Phase 4, authentication (see [J. Next Steps](#j-next-steps))
+**Last updated:** 2026-12-11 · **Source of truth:** the local folder `C:\Users\MSI\Desktop\gestion-cafe` on the owner's PC, backed up to GitHub `main` · **Current phase:** Phase 4 code done and tested locally; waiting for the owner's Supabase project to verify a real sign-in · **Next task:** owner creates the Supabase project and `.env`, then the real sign-in test (see [J. Next Steps](#j-next-steps))
 
 ---
 
@@ -130,18 +130,27 @@ The full architecture, folder tree, decisions, data model, sync strategy, test p
 - Design system in `src/theme` (palette, spacing, typography) and `src/components/ui` (AppText, Button, Card, Screen, StatCard, Empty/Loading/Error states). Styling with `StyleSheet` and theme tokens, **not NativeWind** (see section I).
 - Business helpers in `src/lib`: `money.ts` (integer millimes) and `dates.ts` (Africa/Tunis business dates).
 
-### Backend (implemented: Phase 3, tested on local PostgreSQL 16)
+### Backend (implemented: Phases 3–4, SQL tests run with PGlite on the PC and PostgreSQL 16 in the cloud copy)
 - Supabase (PostgreSQL + Auth). RLS on every table with `owner_id = auth.uid()`. Only the public anon key in the app.
 - Migration: `supabase/migrations/20261211120000_initial_schema.sql`. Tables `profiles`, `categories`, `products`, `sales` (device-generated UUID primary key), `sale_items` (name and price snapshots), `daily_closures` (unique per owner and business date). Money columns are `bigint` millimes.
 - Sales are written only through functions: `record_sale(jsonb)` (idempotent on the sale UUID, recomputes totals, refuses closed days), `cancel_sale(uuid)` (idempotent). Read functions: `product_stats(from, to)` (includes zero-sale products, shares in basis points) and `daily_summary(from, to)` (includes empty days). `close_day(date)` builds the closing once per date.
 - A new owner automatically gets a profile and the 6 default categories (Café, Boisson gazeuse, Eau, Thé, Jus, Autre).
-- Client: `src/lib/supabase.ts` (session persisted with expo-sqlite localStorage), config check in `src/lib/supabase-config.ts` that refuses a service_role key.
+- Migration `supabase/migrations/20261211130000_auth_hardening.sql` (Phase 4): removes TRUNCATE / REFERENCES / TRIGGER from `anon` and `authenticated` (Supabase grants them by default and TRUNCATE ignores RLS), and limits profile updates to `display_name` and `cafe_name`.
+- Client: `src/lib/supabase.ts` (session persisted with expo-sqlite localStorage, browser localStorage on web). `src/lib/supabase-config.ts` checks the two variables and explains in French what is wrong: missing/placeholder, URL that is not `https://<project>.supabase.co` (dashboard address, path, http), key that is neither publishable nor anon, and always refuses secret / service_role keys.
+
+### Authentication (Phase 4)
+- `src/lib/auth/AuthProvider.tsx`: restores the stored session at launch, follows `onAuthStateChange`, refreshes tokens only while the app is in the foreground on Android/iOS, `signIn` (email + password) and `signOut` (scope `local`: works offline, ends the session on this device).
+- `src/lib/auth/messages.ts`: login form validation and French messages for wrong credentials, unconfirmed account, rate limit, network failure, server error.
+- `src/app/_layout.tsx`: `Stack.Protected` guards. Signed out (or Supabase not configured): only `/login` is reachable; any other URL redirects there. Signed in: `/login` is unreachable. A loading screen shows while the session is restored.
+- `src/app/login.tsx`: login screen (show/hide password, field errors, error banner, loading button, configuration message). Paramètres has an Account card with the signed-in email and a two-step "Se déconnecter".
+- No sign-up screen: the single owner account is created in the Supabase dashboard, and public sign-ups should be turned off there.
 
 ### How to set up Supabase (owner)
-1. Create a project on supabase.com.
-2. Open *SQL Editor*, paste the content of `supabase/migrations/20261211120000_initial_schema.sql`, run it (or `npx supabase db push` with the Supabase CLI).
-3. Copy `.env.example` to `.env` and fill `EXPO_PUBLIC_SUPABASE_URL` and the **anon / publishable** key from *Project Settings → API*. Never the service_role key.
-4. In *Authentication → Users*, create the owner account (email + password).
+1. Create a project on supabase.com (region close to Tunisia, e.g. Frankfurt or Paris).
+2. Open *SQL Editor → New query*, paste `supabase/migrations/20261211120000_initial_schema.sql`, *Run*; then the same with `supabase/migrations/20261211130000_auth_hardening.sql`. Run each **once, in this order**. Never run the files in `supabase/tests/` on the real project.
+3. *Authentication → Sign In / Providers*: turn off "Allow new users to sign up" (single owner).
+4. Copy `.env.example` to `.env` and fill `EXPO_PUBLIC_SUPABASE_URL` (*Project Settings → Data API*) and `EXPO_PUBLIC_SUPABASE_ANON_KEY` (*Project Settings → API Keys*: publishable key, or legacy anon key). Never the secret / service_role key. Restart with `npx expo start -c`.
+5. *Authentication → Users → Add user → Create new user*: the owner's email and password, "Auto Confirm User" ticked. Create it **after** step 2 so the profile and 6 default categories are created automatically.
 
 ### Offline and sync (planned: Phase 10)
 - SQLite first, then an idempotent sync queue that upserts on the device UUID, so retries never duplicate a sale.
@@ -153,31 +162,35 @@ The full architecture, folder tree, decisions, data model, sync strategy, test p
 
 ## D. Project Structure
 
-**Current real structure (2026-12-11, end of Phase 2):**
+**Current real structure (2026-12-11, Phase 4):**
 
 ```
 gestion-cafe/
 ├── README.md               Project memory (this file)
 ├── AGENTS.md               Expo guidance for AI coding agents (from the Expo template)
 ├── app.json                Expo config: CaféManager, bundle id tn.cafemanager.app
-├── package.json            Scripts: start, android, ios, web, typecheck, lint, test, check
+├── package.json            Scripts: start, android, ios, web, typecheck, lint, test, check, test:db, test:db:pg
 ├── tsconfig.json           Strict TypeScript, "@/*" -> src/*
 ├── eslint.config.js        eslint-config-expo flat config
 ├── .env.example            Public Supabase variables template (no secrets)
+├── .gitattributes          Keeps shell scripts with LF line endings
 ├── assets/images/          Icon, adaptive icon, splash, favicon (Expo placeholders for now)
 ├── docs/architecture.md    Architecture and decisions
-├── scripts/test-db.sh      Runs the migration + SQL tests on a local PostgreSQL
+├── scripts/test-db-lite.mjs  Runs the migrations + SQL tests in PGlite (no server needed): npm run test:db
+├── scripts/test-db.sh      Same on a real local PostgreSQL: npm run test:db:pg
 ├── supabase/
 │   ├── migrations/         SQL schema, RLS and functions
-│   └── tests/              Local auth stub + business-rule SQL tests
+│   └── tests/              Local auth stub (mimics Supabase default grants), schema_test.sql, auth_test.sql
 └── src/
     ├── app/                Expo Router screens
-    │   ├── _layout.tsx     Root stack
+    │   ├── _layout.tsx     Root stack, AuthProvider, protected routes
+    │   ├── login.tsx       Owner login
     │   ├── (tabs)/         _layout, index (Accueil), vente, statistiques, historique, parametres
     │   ├── produits.tsx    Products (placeholder)
     │   └── cloture.tsx     Daily closing (placeholder)
     ├── components/ui/      Design-system components
     ├── lib/                money.ts, dates.ts, supabase.ts, supabase-config.ts (+ tests)
+    │   └── auth/           AuthProvider.tsx, messages.ts (+ test)
     └── types/models.ts     Row types of the database tables
     └── theme/              colors.ts, spacing.ts, typography.ts
 ```
@@ -194,7 +207,7 @@ Legend: `[x]` implemented **and verified** · `[ ]` not done. Phases follow the 
 - [x] **Phase 1** — Project initialisation and architecture: Expo SDK 58 + TypeScript, ESLint, Jest, `.gitignore` with `.env`, money and date helpers with tests
 - [x] **Phase 2** — Navigation and design system: 5 tabs + 2 stack screens, palette, typography, base components, empty/loading/error states
 - [x] **Phase 3** — Supabase configuration and database: schema, constraints, RLS, sale/cancel/closing/stats functions, client. Verified on local PostgreSQL 16 (38 SQL checks). **Not yet run on a real Supabase project.**
-- [ ] **Phase 4** — Authentication (login, persistent session, logout)
+- [ ] **Phase 4** — Authentication (login, persistent session, logout). **Code done and verified locally** (unit tests, 21 SQL auth/isolation checks, web build: route guard, validation and network-error message checked in a browser). **Not ticked until a real sign-in / restart / sign-out works against the owner's Supabase project.**
 - [ ] **Phase 5** — Products and categories (create, edit, deactivate, search)
 - [ ] **Phase 6** — Sales interface and calculations (product grid, cart, snapshots, cancellation)
 - [ ] **Phase 7** — Dashboard and analytics (KPIs, chart, per-product stats, %, rankings, periods)
@@ -211,14 +224,14 @@ Screens currently show honest placeholders ("arrive en phase N") with zero value
 
 | Item | Status |
 |---|---|
-| **Current phase** | Phase 3 complete; Phase 4 next |
-| **Last completed task** | Cloud work (Phases 1–3) restored into the owner's local folder, verified on the PC and pushed to GitHub (2026-12-11) |
-| **Current task** | None in progress |
-| **Current blockers** | A Supabase project URL and anon key (in a local `.env`) and an owner account are needed to connect the app in Phase 4 |
+| **Current phase** | Phase 4 code complete; real Supabase verification pending |
+| **Last completed task** | Phase 4 authentication code, auth hardening migration, PGlite DB tests (2026-12-11) |
+| **Current task** | Waiting for the owner: Supabase project, migrations, `.env`, owner account |
+| **Current blockers** | No Supabase project yet (owner action, section C "How to set up Supabase"). Without it a real sign-in cannot be tested |
 | **Known bugs** | None known |
-| **Latest successful tests** | On the owner's PC (Windows 11, Node 26.2, npm 12.0.1): `npm run typecheck` 0 errors, `npm run lint` 0 problems, `npm test` 3 suites / 30 tests passed. `npm run test:db` (38 SQL checks) passed in the cloud copy only: PostgreSQL is not installed on the PC |
-| **Latest build status** | `npx expo export --platform web` succeeded on the owner's PC. Earlier (cloud copy) `npx expo export` succeeded for android, ios and web. Web build screenshot-checked with Playwright (390×844), no console errors. Not yet run on a physical device |
-| **Last Git commit** | See `git log -1` ("docs: local folder becomes source of truth"). Pushed to GitHub `main`; Phase 3 commit `ac0fea1` verified identical on GitHub |
+| **Latest successful tests** | On the owner's PC (Windows 11, Node 26.2, npm 12.0.1), 2026-12-11: `npm run typecheck` 0 errors, `npm run lint` 0 problems, `npm test` 4 suites / 46 tests passed, `npm run test:db` 59/59 SQL checks passed (PGlite) |
+| **Latest build status** | `npx expo export --platform web` succeeded on the owner's PC; login screen checked in a browser (unconfigured message, `/vente` and `/historique` redirect to `/login`, field validation, network-error message with an unreachable test URL). Earlier (cloud copy) `npx expo export` succeeded for android, ios and web. Web build screenshot-checked with Playwright (390×844), no console errors. Not yet run on a physical device |
+| **Last Git commit** | See `git log -1` ("feat: Phase 4 authentication code and auth hardening"), pushed to GitHub `main` |
 
 ---
 
@@ -264,6 +277,18 @@ Chronological, newest last. Never delete earlier entries.
 - **Notes:** npm 12 rewrites `package-lock.json` on install (drops 56 lines of optional peer entries); that change was reverted and the committed lockfile kept.
 - **Remaining work:** Phases 4 to 11.
 
+### 2026-12-11 — Session 4: Phase 4 authentication (code) and Supabase preparation
+- **Features implemented:** AuthProvider (session restore, onAuthStateChange, foreground token refresh, signIn, signOut), protected routes with `Stack.Protected`, login screen, logout in Paramètres, French auth error messages, stricter public-config validation with French explanations.
+- **Database:** new migration `20261211130000_auth_hardening.sql` (no TRUNCATE/REFERENCES/TRIGGER for clients; profile updates limited to display fields). The local auth stub now applies Supabase's default grants so tests catch missing revokes (without the new migration the auth tests fail). New `supabase/tests/auth_test.sql` (21 checks: own profile/categories only, cannot change profile id or timestamps, cannot truncate, other owner cannot read or modify, no session sees nothing, anon refused everywhere).
+- **Tooling:** `npm run test:db` now uses PGlite (`@electric-sql/pglite`, dev dependency) so SQL tests run on Windows without PostgreSQL; the psql version is `npm run test:db:pg`. `.gitattributes` keeps `*.sh` in LF.
+- **Files created:** `src/lib/auth/AuthProvider.tsx`, `src/lib/auth/messages.ts`, `src/lib/auth/messages.test.ts`, `src/app/login.tsx`, `supabase/migrations/20261211130000_auth_hardening.sql`, `supabase/tests/auth_test.sql`, `scripts/test-db-lite.mjs`, `.gitattributes`.
+- **Files modified:** `src/app/_layout.tsx`, `src/app/(tabs)/parametres.tsx`, `src/lib/supabase.ts`, `src/lib/supabase-config.ts` (+ test), `supabase/tests/00_local_auth_stub.sql`, `scripts/test-db.sh`, `.env.example`, `package.json`, `package-lock.json`, `README.md`.
+- **Files deleted:** none.
+- **Bugs fixed:** TypeScript ref type for the password field (`TextInputInstance` in RN 0.88).
+- **Tests performed:** `npm run typecheck` OK; `npm run lint` OK; `npm test` → 4 suites, 46/46; `npm run test:db` → 59/59 (38 schema + 21 auth); `npx expo export --platform web` OK; browser check of the web build (unconfigured message; protected URLs redirect to `/login`; empty-form errors; network-error message with an unreachable `.invalid` URL).
+- **Not tested yet:** a real sign-in, session kept after restart, sign-out, and RLS on the real Supabase project — no project exists yet.
+- **Remaining work:** owner creates the Supabase project; then real-flow verification, then Phases 5 to 11.
+
 ---
 
 ## H. Business Rules
@@ -301,7 +326,7 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 - None known.
 
 ### Technical limitations
-- PostgreSQL is not installed on the owner's PC, so `npm run test:db` cannot run there yet (it also needs `bash`, e.g. Git Bash).
+- PostgreSQL is not installed on the owner's PC: SQL tests run there with PGlite (`npm run test:db`), which is real PostgreSQL in WebAssembly but with a stub `auth` schema, not Supabase itself.
 - App icon and splash image are still the Expo template placeholders.
 - Not yet tested on a physical Android or iOS device (only bundle exports and a web render).
 - In the build environment `npx expo install` cannot reach `api.expo.dev`; use `EXPO_OFFLINE=1 npx expo install <pkg>` there. On your own computer the normal command works.
@@ -321,6 +346,7 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 - **Sales are written only through security-definer SQL functions**; clients have read-only access to `sales`, `sale_items`, `daily_closures`. Totals are recomputed on the server.
 - `sale_number` is assigned by the server per owner (sequential, locked per owner). Offline sales show a provisional number until synced.
 - Supabase session stored with `expo-sqlite/localStorage` (no extra AsyncStorage dependency; SQLite is needed for offline anyway).
+- **Auth:** email + password for one owner, created in the dashboard; no sign-up screen. Route protection with Expo Router `Stack.Protected`. Sign-out uses scope `local` so it works offline. Phase 10 must warn before sign-out if offline sales are not yet synced.
 - Charts: `react-native-gifted-charts` planned for Phase 7 (works in Expo Go).
 
 ### Solutions already attempted
@@ -332,9 +358,8 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 
 The first item is the exact next task.
 
-1. **Phase 4 — Authentication.**
-   - *What:* login screen (email + password, validation, French errors), auth context with persistent session and token auto-refresh on app foreground, route guard (signed-out users only see Login), logout in Paramètres. Clear message when Supabase is not configured.
-   - *Needs:* the owner's Supabase project with the migration applied, the anon key in a local `.env`, and an owner account (see "How to set up Supabase" in section C).
-   - *How to verify:* unit tests for form validation; sign in / restart app / still signed in / sign out on a device or the web build.
+1. **Phase 4 — finish: verify against the real Supabase project.**
+   - *Owner action:* steps 1–5 of "How to set up Supabase" (section C). Keys go only in the local `.env`, never in chat or git.
+   - *Then:* `npx expo start -c --web`; sign in with a wrong password (French error), sign in correctly, reload (still signed in), sign out (back to login). In SQL Editor check `select count(*) from public.categories` per owner = 6. Then tick Phase 4.
 2. **Phase 5 — Products and categories** (list, search, filter by category, create, edit price, deactivate).
 3. Then Phases 6 to 11 in order (section E).
