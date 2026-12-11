@@ -4,7 +4,7 @@
 > Every development session must start by reading it completely and end by updating it.
 > It must always describe the **real, verified** state of the codebase, not the planned one.
 
-**Last updated:** 2026-12-11 · **Current phase:** Phase 3 done (Supabase schema and client) · **Next task:** Phase 4, authentication (see [J. Next Steps](#j-next-steps))
+**Last updated:** 2026-12-11 · **Source of truth:** the local folder `C:\Users\MSI\Desktop\gestion-cafe` on the owner's PC, backed up to GitHub `main` · **Current phase:** Phase 3 done (Supabase schema and client) · **Next task:** Phase 4, authentication (see [J. Next Steps](#j-next-steps))
 
 ---
 
@@ -212,13 +212,13 @@ Screens currently show honest placeholders ("arrive en phase N") with zero value
 | Item | Status |
 |---|---|
 | **Current phase** | Phase 3 complete; Phase 4 next |
-| **Last completed task** | Supabase schema, RLS, functions and client, verified on local PostgreSQL (2026-12-11) |
+| **Last completed task** | Cloud work (Phases 1–3) restored into the owner's local folder, verified on the PC and pushed to GitHub (2026-12-11) |
 | **Current task** | None in progress |
-| **Current blockers** | Pushing to GitHub needs the Claude GitHub App installed on the repository (push returned 403). A Supabase project URL and anon key are needed to connect the app in Phase 3/4 |
+| **Current blockers** | A Supabase project URL and anon key (in a local `.env`) and an owner account are needed to connect the app in Phase 4 |
 | **Known bugs** | None known |
-| **Latest successful tests** | `npm test`: 3 suites, 30 tests passed. `npm run test:db`: 38 SQL checks passed. `npx tsc --noEmit`: 0 errors. `npx expo lint`: 0 problems |
-| **Latest build status** | `npx expo export` succeeded for android, ios and web. Web build screenshot-checked with Playwright (390×844), no console errors. Not yet run on a physical device |
-| **Last Git commit** | See `git log -1` (Phase 3 commit). Not on GitHub yet: push blocked (403) |
+| **Latest successful tests** | On the owner's PC (Windows 11, Node 26.2, npm 12.0.1): `npm run typecheck` 0 errors, `npm run lint` 0 problems, `npm test` 3 suites / 30 tests passed. `npm run test:db` (38 SQL checks) passed in the cloud copy only: PostgreSQL is not installed on the PC |
+| **Latest build status** | `npx expo export --platform web` succeeded on the owner's PC. Earlier (cloud copy) `npx expo export` succeeded for android, ios and web. Web build screenshot-checked with Playwright (390×844), no console errors. Not yet run on a physical device |
+| **Last Git commit** | See `git log -1` ("docs: local folder becomes source of truth"). Pushed to GitHub `main`; Phase 3 commit `ac0fea1` verified identical on GitHub |
 
 ---
 
@@ -253,6 +253,16 @@ Chronological, newest last. Never delete earlier entries.
 - **Files modified:** `package.json` (`@supabase/supabase-js`, `expo-sqlite`, `test:db` script), `app.json` (expo-sqlite plugin), `src/app/(tabs)/parametres.tsx`, `README.md`.
 - **Tests performed:** `npm run test:db` → 38/38 checks passed (acceptance criteria 4.500 / 4.000 / 8.500 DT, price change keeps history, zero-sale products, cancellation excluded but visible, idempotent retry, Tunis business date, one closing per day, owner isolation, anon denied); `npm test` → 30/30; `tsc` OK; `expo lint` OK; `expo export` android/ios/web OK; web screenshot of Paramètres OK.
 - **Remaining work:** Phases 4 to 11. Applying the migration to the owner's real Supabase project.
+
+### 2026-12-11 — Session 3: local folder becomes the single source of truth
+- **What was done:** the 3 commits made in the cloud copy (`cf84ec9`, `d92cbf9`, `ac0fea1`) were restored from a git bundle into the owner's local folder `C:\Users\MSI\Desktop\gestion-cafe`, which held only the bundle file (no earlier local git repo, nothing to merge). The bundle was verified (`git bundle verify`: complete history, `main` = `ac0fea1`). `origin` set to `https://github.com/yessinebenabdallah04-netizen/gestion-cafe.git` and `main` pushed from the PC; `git ls-remote origin main` equals local `main`, and the GitHub API lists the 3 commits and all top-level files. **From now on all development happens in this local folder; the cloud copy is no longer used.**
+- **Files created:** none in the repo (the bundle file stays in the folder, excluded locally via `.git/info/exclude`).
+- **Files modified:** `README.md`.
+- **Files deleted:** none.
+- **Tests performed on the PC:** `npm install` OK (1348 packages; 22 moderate `npm audit` advisories in transitive deps, not addressed); `npm run typecheck` OK; `npm run lint` OK; `npm test` → 3 suites, 30/30 passed; `npx expo export --platform web` OK. `npm run test:db` not run: no PostgreSQL (`psql`/`createdb`) on the PC.
+- **Errors fixed:** none needed.
+- **Notes:** npm 12 rewrites `package-lock.json` on install (drops 56 lines of optional peer entries); that change was reverted and the committed lockfile kept.
+- **Remaining work:** Phases 4 to 11.
 
 ---
 
@@ -291,6 +301,7 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 - None known.
 
 ### Technical limitations
+- PostgreSQL is not installed on the owner's PC, so `npm run test:db` cannot run there yet (it also needs `bash`, e.g. Git Bash).
 - App icon and splash image are still the Expo template placeholders.
 - Not yet tested on a physical Android or iOS device (only bundle exports and a web render).
 - In the build environment `npx expo install` cannot reach `api.expo.dev`; use `EXPO_OFFLINE=1 npx expo install <pkg>` there. On your own computer the normal command works.
@@ -313,7 +324,7 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 - Charts: `react-native-gifted-charts` planned for Phase 7 (works in Expo Go).
 
 ### Solutions already attempted
-- Pushing with the session's GitHub credentials failed with 403 until the Claude GitHub App is installed on the repository.
+- Pushing from the cloud copy failed with 403 (Claude GitHub App not installed). Solved on 2026-12-11 by pushing from the owner's PC with its own git credentials.
 
 ---
 
