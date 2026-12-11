@@ -3,6 +3,7 @@
  * error messages. Pure functions (no Supabase import) so they are easy to test.
  * Prices are always integer millimes, parsed from the typed text.
  */
+import { isNetworkError } from '@/lib/errors';
 import { formatMillimes, parseDinarsToMillimes, type Millimes } from '@/lib/money';
 import type { Category, Product } from '@/types/models';
 
@@ -146,8 +147,7 @@ type PgErrorShape = { code?: unknown; message?: unknown; name?: unknown; status?
 /** Maps a PostgREST / network error to a French message for the owner. */
 export function catalogErrorMessage(error: unknown, action: CatalogAction): string {
   if (!error || typeof error !== 'object') return CATALOG_MESSAGES.unknown;
-  const { code, message, name } = error as PgErrorShape;
-  const text = typeof message === 'string' ? message.toLowerCase() : '';
+  const { code } = error as PgErrorShape;
   const isCategory = action === 'createCategory' || action === 'updateCategory' || action === 'deleteCategory';
 
   if (code === '23505') return isCategory ? CATALOG_MESSAGES.duplicateCategory : CATALOG_MESSAGES.duplicateProduct;
@@ -159,13 +159,6 @@ export function catalogErrorMessage(error: unknown, action: CatalogAction): stri
   if (code === '23514' || code === '23502' || code === '22P02' || code === '22001') return CATALOG_MESSAGES.invalid;
   if (code === '42501' || code === 'PGRST301' || code === 'PGRST303') return CATALOG_MESSAGES.forbidden;
   if (code === 'PGRST116') return CATALOG_MESSAGES.notFound;
-  if (
-    name === 'TypeError' ||
-    text.includes('failed to fetch') ||
-    text.includes('network request failed') ||
-    text.includes('networkerror')
-  ) {
-    return CATALOG_MESSAGES.network;
-  }
+  if (isNetworkError(error)) return CATALOG_MESSAGES.network;
   return CATALOG_MESSAGES.unknown;
 }

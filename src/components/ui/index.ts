@@ -7,3 +7,4 @@ export * from './StateViews';
 export * from './Chip';
 export * from './FormSheet';
 export * from './TextField';
+export * from './Notice';

@@ -16,6 +16,8 @@ export type CatalogState = {
   /** French message when loading failed, otherwise null. */
   loadError: string | null;
   reload: () => Promise<void>;
+  /** Quiet refetch (e.g. when a screen comes back into view); keeps the current data on failure. */
+  refresh: () => void;
   /** Runs a change; resolves with a French error message, or null on success. */
   run: <T>(action: CatalogAction, operation: () => Promise<T>, apply: (result: T) => void) => Promise<string | null>;
   setCategories: Dispatch<SetStateAction<Category[]>>;
@@ -62,6 +64,19 @@ export function useCatalog(): CatalogState {
     setAttempt((n) => n + 1);
   }, []);
 
+  const refresh = useCallback(() => {
+    api.fetchCatalog().then(
+      (catalog) => {
+        setCategories(sortCategories(catalog.categories));
+        setProducts(sortProducts(catalog.products));
+        setLoadError(null);
+      },
+      () => {
+        // Keep the products already on screen.
+      },
+    );
+  }, []);
+
   const run = useCallback(async <T>(action: CatalogAction, operation: () => Promise<T>, apply: (result: T) => void) => {
     try {
       apply(await operation());
@@ -71,5 +86,5 @@ export function useCatalog(): CatalogState {
     }
   }, []);
 
-  return { categories, products, loading, loadError, reload, run, setCategories, setProducts };
+  return { categories, products, loading, loadError, reload, refresh, run, setCategories, setProducts };
 }
