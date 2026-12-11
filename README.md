@@ -4,7 +4,7 @@
 > Every development session must start by reading it completely and end by updating it.
 > It must always describe the **real, verified** state of the codebase, not the planned one.
 
-**Last updated:** 2026-12-11 · **Current phase:** Phase 0 (specification only, nothing implemented) · **Next task:** Phase 0.1, the architecture proposal (see [J. Next Steps](#j-next-steps))
+**Last updated:** 2026-12-11 · **Current phase:** Phase 2 done (navigation and design system) · **Next task:** Phase 3, Supabase configuration and database (see [J. Next Steps](#j-next-steps))
 
 ---
 
@@ -49,7 +49,7 @@
 | **Target users** | A single café owner (one account, one café). No multi-user / multi-account management in the MVP. |
 | **Platforms** | Android and iOS, from a single codebase. |
 | **Language / currency** | French UI at first; Tunisian dinar (TND / DT). |
-| **Main technologies (planned)** | React Native + Expo, TypeScript, NativeWind, Supabase Auth, PostgreSQL (Supabase), SQLite (offline), Expo Print / Sharing (PDF), a React Native charting library. |
+| **Main technologies** | React Native 0.88 + Expo SDK 58, TypeScript 6, Expo Router, StyleSheet theme tokens. Planned: Supabase Auth + PostgreSQL, SQLite (offline), Expo Print / Sharing (PDF), react-native-gifted-charts. |
 
 ### Design identity (mandatory palette)
 
@@ -122,115 +122,74 @@ The café owner **manually registers every product sold**. From those records th
 
 ## C. Technical Architecture
 
-> **Status: PLANNED ONLY.** None of this exists in code yet. It is the architecture recommended by the specification. The detailed architecture proposal (Phase 0.1) must be written and approved by the owner before Phase 1 starts. Update this section whenever the architecture changes.
+The full architecture, folder tree, decisions, data model, sync strategy, test plan and risks are in **[docs/architecture.md](docs/architecture.md)**. Summary:
 
-### Frontend (planned)
-- React Native with Expo (managed workflow), TypeScript.
-- NativeWind for styling, with a design-system theme built on the mandatory palette.
-- Navigation: tabs for Home, Sales, Statistics, History, Settings, plus stack screens (Products, Closing, sale details, Login). Router choice (Expo Router vs React Navigation) is a pending decision.
-- React Native charting library (to be chosen) for revenue charts.
-- Expo Print + Expo Sharing for PDF closing reports.
+### Frontend (implemented: Phases 1–2)
+- Expo SDK 58 (managed workflow, React Native 0.88, React 19.3), TypeScript strict, `@/` alias to `src/`.
+- Expo Router: root stack (`src/app/_layout.tsx`) with bottom tabs Accueil, Vente, Stats, Historique, Paramètres, plus stack screens Produits and Clôture.
+- Design system in `src/theme` (palette, spacing, typography) and `src/components/ui` (AppText, Button, Card, Screen, StatCard, Empty/Loading/Error states). Styling with `StyleSheet` and theme tokens, **not NativeWind** (see section I).
+- Business helpers in `src/lib`: `money.ts` (integer millimes) and `dates.ts` (Africa/Tunis business dates).
 
-### Backend (planned)
-- Supabase (hosted PostgreSQL + Auth). No custom server planned for the MVP.
-- Business validation of amounts and data on the database side (constraints, possibly RPC functions) and in the app's business-logic layer.
-- Row Level Security (RLS) on every table, limiting data to the authenticated owner.
+### Backend (planned: Phase 3)
+- Supabase (PostgreSQL + Auth). RLS on every table with `owner_id = auth.uid()`. Only the public anon key in the app.
+- Data model: `categories`, `products`, `sales` (device-generated UUID primary key), `sale_items` (name and price snapshots), `daily_closures` (unique per owner and business date). Details in docs/architecture.md section 4.
 
-### Database structure (initial model from the spec)
+### Offline and sync (planned: Phase 10)
+- SQLite first, then an idempotent sync queue that upserts on the device UUID, so retries never duplicate a sale.
 
-| Table | Main fields | Role |
-|---|---|---|
-| `profiles` | id, name, created_at | Owner profile linked to Auth |
-| `categories` | id, name, created_at | Product categories |
-| `products` | id, name, category_id, price_millimes, is_active, created_at | Product catalogue |
-| `sales` | id, sale_number, sale_date, total_millimes, status, created_at | Transactions |
-| `sale_items` | id, sale_id, product_id, product_name_snapshot, quantity, unit_price_millimes, subtotal_millimes | Sale lines |
-| `daily_closures` | id, business_date, total_revenue_millimes, total_products_sold, total_transactions, closed_at | Daily closings |
-
-Required: foreign keys; indexes on dates and relations; positive constraints on quantity and price; uniqueness of a closing per (business date, owner). An owner reference column on each table will be needed for RLS (to be designed in Phase 0.1).
-
-### Authentication (planned)
-- Supabase Auth, email + password, single owner account, persistent session.
-- Only the public `anon` key in the app. The `service_role` key must never be in the mobile app or in git.
-
-### Offline functionality (planned, Phase 6)
-- Sales must be recordable locally (SQLite) when there is no connection.
-- Each transaction gets a unique ID generated on the device (UUID).
-- A local sale must never be lost on network failure.
-
-### Synchronisation system (planned, Phase 6)
-- A local sync queue pushes operations to Supabase when the connection returns.
-- Sync must be **idempotent** (device-generated IDs used as primary keys / upsert keys) so retries never create duplicate transactions.
-- The app shows the sync status.
-
-### Main dependencies
-None installed yet (no `package.json`). Planned: `expo`, `react-native`, `typescript`, `nativewind`, `@supabase/supabase-js`, `expo-sqlite`, `expo-print`, `expo-sharing`, a charts library, a test runner (likely Jest with `jest-expo`).
+### Main dependencies (installed)
+`expo ~58.1.2`, `expo-router ~58.0.35`, `react-native 0.88.2`, `react 19.3.0`, `@expo/vector-icons ^15.0.2`, `react-native-safe-area-context`, `react-native-screens`, `react-native-gesture-handler`, `react-native-reanimated`. Dev: `typescript ~6.0.3`, `jest ^30`, `jest-expo ~58.0.16`, `eslint ^9`, `eslint-config-expo ~58.0.4`.
 
 ---
 
 ## D. Project Structure
 
-**Current real structure (2026-12-11):**
+**Current real structure (2026-12-11, end of Phase 2):**
 
 ```
 gestion-cafe/
-└── README.md        # This file: project memory and source of truth
+├── README.md               Project memory (this file)
+├── AGENTS.md               Expo guidance for AI coding agents (from the Expo template)
+├── app.json                Expo config: CaféManager, bundle id tn.cafemanager.app
+├── package.json            Scripts: start, android, ios, web, typecheck, lint, test, check
+├── tsconfig.json           Strict TypeScript, "@/*" -> src/*
+├── eslint.config.js        eslint-config-expo flat config
+├── .env.example            Public Supabase variables template (no secrets)
+├── assets/images/          Icon, adaptive icon, splash, favicon (Expo placeholders for now)
+├── docs/architecture.md    Architecture and decisions
+└── src/
+    ├── app/                Expo Router screens
+    │   ├── _layout.tsx     Root stack
+    │   ├── (tabs)/         _layout, index (Accueil), vente, statistiques, historique, parametres
+    │   ├── produits.tsx    Products (placeholder)
+    │   └── cloture.tsx     Daily closing (placeholder)
+    ├── components/ui/      Design-system components
+    ├── lib/                money.ts, dates.ts (+ .test.ts)
+    └── theme/              colors.ts, spacing.ts, typography.ts
 ```
 
-The GitHub repository contained no commits, branches or files before this README, and the local folder `C:\Users\MSI\Desktop\gestion-cafe` was empty. The specification PDF (`CafeManager_Cahier_des_charges_Claude.pdf`) was provided to Claude through the project chat; it is **not committed** in the repository yet.
-
-The proposed folder tree for the Expo app will be added here once it is approved and created in Phase 1. Update this section whenever files or folders are created, deleted or significantly changed.
+The specification PDF is not committed in the repository.
 
 ---
 
 ## E. Development Progress
 
-Legend: `[x]` implemented **and verified** · `[ ]` not done. Nothing is ticked unless it was checked in the real code.
+Legend: `[x]` implemented **and verified** · `[ ]` not done. Phases follow the owner's 11-phase plan (2026-12-11).
 
-### Phase 0 — Analysis and planning
-- [x] Specification read and analysed
-- [x] Project memory file (`README.md`) created
-- [ ] Architecture proposal (detailed architecture, folder tree, SQL schema + RLS, navigation, SQLite/sync strategy, test plan, risks)
-- [ ] Owner approval of the proposal
+- [x] **Phase 0** — Specification analysed, README memory file, architecture ([docs/architecture.md](docs/architecture.md))
+- [x] **Phase 1** — Project initialisation and architecture: Expo SDK 58 + TypeScript, ESLint, Jest, `.gitignore` with `.env`, money and date helpers with tests
+- [x] **Phase 2** — Navigation and design system: 5 tabs + 2 stack screens, palette, typography, base components, empty/loading/error states
+- [ ] **Phase 3** — Supabase configuration and database (schema, constraints, RLS, client)
+- [ ] **Phase 4** — Authentication (login, persistent session, logout)
+- [ ] **Phase 5** — Products and categories (create, edit, deactivate, search)
+- [ ] **Phase 6** — Sales interface and calculations (product grid, cart, snapshots, cancellation)
+- [ ] **Phase 7** — Dashboard and analytics (KPIs, chart, per-product stats, %, rankings, periods)
+- [ ] **Phase 8** — Sales history (list, details, statuses, filters)
+- [ ] **Phase 9** — Daily closing and PDF export (one closing per day)
+- [ ] **Phase 10** — Offline mode and synchronisation (SQLite, idempotent queue)
+- [ ] **Phase 11** — Testing, bug fixing, final validation (Android and iOS devices)
 
-### Phase 1 — Foundations
-- [ ] Project initialisation (Expo + TypeScript)
-- [ ] Lint / format / test tooling
-- [ ] Navigation setup
-- [ ] Design system (palette, typography, base components)
-- [ ] Supabase project configuration (env vars, client)
-
-### Phase 2 — Authentication and products
-- [ ] Authentication (login, persistent session, logout)
-- [ ] Database schema + RLS migrations
-- [ ] Categories
-- [ ] Product management (create, edit, deactivate, search)
-
-### Phase 3 — Sales
-- [ ] Sales register screen (product grid, cart, quantities)
-- [ ] Millimes calculations (integer only)
-- [ ] Sale validation with price/name snapshots
-- [ ] Sale cancellation with trace
-
-### Phase 4 — Dashboard and statistics
-- [ ] Dashboard (today's KPIs, chart)
-- [ ] Product analytics (quantity, revenue, %, rankings, period filters)
-
-### Phase 5 — History and closing
-- [ ] Sales history (list, details, filters)
-- [ ] Daily closing (one per day)
-- [ ] PDF reports (export and share)
-
-### Phase 6 — Offline
-- [ ] Offline mode (SQLite local storage)
-- [ ] Synchronisation queue (idempotent, no duplicates, status shown)
-
-### Phase 7 — Tests and delivery
-- [ ] Unit and business-rule tests (acceptance criteria)
-- [ ] Android device testing
-- [ ] iOS device testing
-- [ ] Android release
-- [ ] iOS release
+Screens currently show honest placeholders ("arrive en phase N") with zero values; no fake data.
 
 ---
 
@@ -238,14 +197,14 @@ Legend: `[x]` implemented **and verified** · `[ ]` not done. Nothing is ticked 
 
 | Item | Status |
 |---|---|
-| **Current phase** | Phase 0 — Analysis and planning |
-| **Last completed task** | Created `README.md` from the specification and an inspection of the repository (2026-12-11) |
-| **Current task** | None in progress. Waiting to start the Phase 0.1 architecture proposal |
-| **Tasks remaining** | Phase 0.1 proposal and approval, then Phases 1 to 7 (section E) |
-| **Current blockers** | The architecture proposal needs the owner's approval before Phase 1 (spec requirement). A Supabase project and credentials will be needed in Phase 1 |
-| **Known bugs** | None (no code) |
-| **Latest successful tests** | None. No code or test suite exists yet |
-| **Latest build status** | No build. No app project exists yet |
+| **Current phase** | Phase 2 complete; Phase 3 next |
+| **Last completed task** | Navigation and design system, verified on the web build (2026-12-11) |
+| **Current task** | None in progress |
+| **Current blockers** | Pushing to GitHub needs the Claude GitHub App installed on the repository (push returned 403). A Supabase project URL and anon key are needed to connect the app in Phase 3/4 |
+| **Known bugs** | None known |
+| **Latest successful tests** | `npm test`: 2 suites, 27 tests passed. `npx tsc --noEmit`: 0 errors. `npx expo lint`: 0 problems |
+| **Latest build status** | `npx expo export` succeeded for android, ios and web. Web build screenshot-checked with Playwright (390×844), no console errors. Not yet run on a physical device |
+| **Last Git commit** | See `git log -1` (Phase 1–2 milestone commit) |
 
 ---
 
@@ -263,6 +222,16 @@ Chronological, newest last. Never delete earlier entries.
 - **Tests performed:** none (no code).
 - **Test results:** n/a.
 - **Remaining work:** everything from Phase 0.1 onwards.
+
+### 2026-12-11 — Session 2: Phases 1 and 2
+- **Features implemented:** Expo SDK 58 + TypeScript project; Expo Router navigation (tabs Accueil, Vente, Stats, Historique, Paramètres; stack Produits, Clôture); design system with the mandatory palette; integer-millimes money helpers; Africa/Tunis business-date helpers.
+- **Decisions:** StyleSheet theme instead of NativeWind; JS tabs; percentages as integer basis points (see section I).
+- **Files created:** `app.json`, `package.json`, `package-lock.json`, `tsconfig.json`, `eslint.config.js`, `.gitignore`, `.env.example`, `AGENTS.md`, `assets/images/*`, `docs/architecture.md`, `src/app/**`, `src/components/ui/*`, `src/lib/{money,dates}.ts` and tests, `src/theme/*`.
+- **Files modified:** `README.md`.
+- **Files deleted:** Expo template demo files (never committed).
+- **Tests performed:** `npm test` → 27/27 passed (includes the 3 coffees / 2 drinks / 8.500 DT acceptance criteria and the Tunis midnight boundary); `tsc --noEmit` → OK; `expo lint` → OK; `expo export` android/ios/web → OK; Playwright web screenshots of Accueil, Vente, Paramètres → render correctly, no errors.
+- **Problems met:** first GitHub push refused with 403 (Claude GitHub App not installed on the repo); `expo install` cannot reach api.expo.dev from the build environment, so versions were taken from Expo's bundled `bundledNativeModules.json` (`EXPO_OFFLINE=1`). Tab label "Statistiques" was cut off on small screens; tab label shortened to "Stats".
+- **Remaining work:** Phases 3 to 11.
 
 ---
 
@@ -298,58 +267,39 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 ## I. Known Problems and Decisions
 
 ### Known bugs
-- None (no code yet).
+- None known.
 
 ### Technical limitations
-- None identified yet.
+- App icon and splash image are still the Expo template placeholders.
+- Not yet tested on a physical Android or iOS device (only bundle exports and a web render).
+- In the build environment `npx expo install` cannot reach `api.expo.dev`; use `EXPO_OFFLINE=1 npx expo install <pkg>` there. On your own computer the normal command works.
 
 ### Pending decisions
-- Expo Router vs React Navigation.
-- Charting library (must work with Expo).
-- Test runner setup (Jest + `jest-expo` is the likely default).
-- How `sale_number` is generated, given offline devices (local sequence vs assigned on sync).
-- Whether totals are computed client-side, via Postgres functions, or both.
-- Closing behaviour on a second attempt: refuse, or allow a controlled reopening.
-- How percentages are rounded for display while staying consistent with integer millimes.
-- Whether to commit the specification PDF into the repository (e.g. under `docs/`).
+- Closing behaviour on a second attempt: **refuse** for the MVP (unique constraint); controlled reopening only if the owner asks.
+- Whether to commit the specification PDF under `docs/`.
 
 ### Important architecture decisions
-- Stack fixed by the spec: React Native + Expo + TypeScript + NativeWind + Supabase + SQLite.
-- Money as integer millimes everywhere (database and app).
-- Product name and price snapshot on each sale line.
-- Device-generated UUIDs for sales to support idempotent offline sync.
+- **Expo SDK 58** (latest stable at start), React Native 0.88, React 19.3, TypeScript 6.
+- **Expo Router** with JS bottom tabs (`expo-router/js-tabs`) for full styling control.
+- **StyleSheet + theme tokens instead of NativeWind**: the owner's latest brief does not require NativeWind, and it avoids a fragile Tailwind/Babel setup on a brand-new SDK. All colours come from `src/theme/colors.ts`.
+- **Money as integer millimes everywhere**; typed amounts parsed from strings, never via floats; `lineTotal` and `sumMillimes` reject non-integers.
+- **Percentages as integer basis points** (52.94 % = 5294), rounded half up, from integer millimes.
+- **Business day** computed with `Intl` in `Africa/Tunis`, independent of the device zone.
+- Product name and price snapshot on each sale line; device-generated UUIDs for sales (planned).
+- Charts: `react-native-gifted-charts` planned for Phase 7 (works in Expo Go).
 
 ### Solutions already attempted
-- None yet. Record every failed approach here, with why it failed, so it is not repeated blindly.
+- Pushing with the session's GitHub credentials failed with 403 until the Claude GitHub App is installed on the repository.
 
 ---
 
 ## J. Next Steps
 
-Prioritised. The first unchecked item is the exact next task.
+The first item is the exact next task.
 
-1. **Phase 0.1 — Write the architecture proposal (no feature code).**
-   - *What:* following section 10 of the spec, produce: detailed architecture, proposed folder tree, SQL schema with constraints, indexes and RLS policies, navigation and screen list, SQLite / sync strategy, test plan, technical risks. Resolve or recommend answers for the pending decisions in section I.
-   - *Why:* the spec requires this proposal and the owner's approval before Phase 1; it prevents rework in the data model and sync design.
-   - *Files/modules:* a new `docs/architecture.md` (and optionally `docs/schema.sql` draft); update sections C, D and I of this README.
-   - *How to verify:* the owner reviews and explicitly approves the proposal.
-
-2. **Phase 1 — Initialise the Expo + TypeScript project.**
-   - *What:* create the Expo app with TypeScript, ESLint/Prettier, test runner, `.gitignore` (including `.env`), `.env.example`.
-   - *Why:* foundation for all later phases.
-   - *Files/modules:* `package.json`, `app.json`, `tsconfig.json`, `App`/`app/` entry, config files.
-   - *How to verify:* `npx tsc --noEmit`, lint and a placeholder test pass; app starts in Expo Go on Android and iOS.
-
-3. **Phase 1 — Navigation and design system.**
-   - *What:* tab navigation (Home, Sales, Statistics, History, Settings) with placeholder screens; NativeWind theme with the five palette colours; base components (button, card, empty/loading/error states).
-   - *Why:* every screen depends on them.
-   - *Files/modules:* navigation folder, theme/tailwind config, `components/`.
-   - *How to verify:* app runs; all tabs reachable; colours match the palette.
-
-4. **Phase 1 — Supabase configuration.**
-   - *What:* Supabase client using public URL + anon key from environment variables; no `service_role` key anywhere.
-   - *Why:* needed for authentication and data in Phase 2.
-   - *Files/modules:* `lib/supabase.ts` (or equivalent), `.env.example`.
-   - *How to verify:* app connects to the Supabase project; `git grep` finds no secret keys.
-
-5. **Phase 2 onwards** — follow the progress tracker in section E, in order.
+1. **Phase 3 — Supabase configuration and database.**
+   - *What:* SQL migration in `supabase/migrations/` for `categories`, `products`, `sales`, `sale_items`, `daily_closures` with constraints, indexes, RLS (`owner_id = auth.uid()`), default categories; Supabase client in `src/lib/supabase.ts` reading `EXPO_PUBLIC_SUPABASE_URL` / `EXPO_PUBLIC_SUPABASE_ANON_KEY`.
+   - *How to verify:* run the migration on a local PostgreSQL and test constraints (negative price refused, duplicate closing refused, subtotal check); `git grep service_role` finds nothing in app code.
+2. **Phase 4 — Authentication** (login screen, persistent session, logout in Paramètres). Needs the owner's Supabase project URL and anon key in a local `.env`.
+3. **Phase 5 — Products and categories.**
+4. Then Phases 6 to 11 in order (section E).
