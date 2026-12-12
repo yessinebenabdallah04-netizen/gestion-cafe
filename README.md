@@ -4,7 +4,7 @@
 > Every development session must start by reading it completely and end by updating it.
 > It must always describe the **real, verified** state of the codebase, not the planned one.
 
-**Last updated:** 2026-12-12 · **Source of truth:** the local folder `C:\Users\MSI\Desktop\gestion-cafe` on the owner's PC, backed up to GitHub `main` · **Current phase:** Phase 12 done (final QA and release preparation). **Not yet production-ready:** physical-device tests and real app artwork are still missing · **Next task:** owner's approval, then device testing and store preparation (see [J. Next Steps](#j-next-steps))
+**Last updated:** 2026-12-12 · **Source of truth:** the local folder `C:\Users\MSI\Desktop\gestion-cafe` on the owner's PC, backed up to GitHub `main` · **Current phase:** Phase 13 done (branding, secure session storage, Android release preparation). **Not yet production-ready:** physical-device tests are still missing · **Next task:** owner's approval, then the owner builds the preview APK and tests it on an Android phone (see [J. Next Steps](#j-next-steps))
 
 ---
 
@@ -16,7 +16,7 @@ A French mobile app (Android, iOS, plus a web build used for testing) for **one 
 ### Features
 | Area | What it does |
 |---|---|
-| Sign-in | Email + password for the single owner (account created in the Supabase dashboard; no sign-up screen). Session kept on the device; every screen except Connexion is protected. |
+| Sign-in | Email + password for the single owner (account created in the Supabase dashboard; no sign-up screen). Session kept on the device in secure storage (Android Keystore / iOS Keychain); every screen except Connexion is protected. |
 | Produits et catégories | Create, edit, reorder, deactivate products and categories; prices typed in DT, stored in millimes, max 10 000 DT. |
 | Vente | Product grid → sale sheet → confirmation. Every sale is saved on the device first, then sent to the server (works offline). |
 | Accueil / Stats | Today vs yesterday; day, week, month or custom period with comparisons, charts, product and category figures. Gross revenue only, always labelled "ce n'est pas le bénéfice". |
@@ -89,25 +89,64 @@ Deploying a future migration safely:
 ### Offline mode and notifications
 See "Offline mode and synchronisation (Phase 10)" and "Notifications and reminders (Phase 11)" in section C: SQLite schema, sync workflow, conflict handling, permission flow and platform limits. To test offline on a phone: make a sale in airplane mode, close and reopen the app, turn airplane mode off, then open Synchronisation. To test notifications: Paramètres → Notifications → turn on, set the closing reminder a few minutes ahead, put the app in the background.
 
+### Branding (Phase 13)
+The official logo is the owner's CaféManager tile: a white line-drawn cup and saucer with two mint steam lines on a dark green rounded square. It was traced as a vector (94–95 % pixel overlap with the owner's image; same proportions, no redesign) and every asset is rendered from that vector.
+
+| Colour | Hex | Use |
+|---|---|---|
+| Brand dark green | `#003F2E` | icon background, adaptive icon background, splash background, notification accent |
+| Mint (steam) | `#1AE691` | steam lines |
+| White | `#FFFFFF` | cup and saucer |
+
+The app's interface keeps its own palette (`#2E7D32` etc., section A); the brand green is used only for the icon, splash and notification colour.
+
+| File | Size | Content |
+|---|---|---|
+| `assets/images/icon.png` | 1024×1024 | full-bleed tile without rounded corners (Android legacy icon, iOS icon; the systems round it) |
+| `assets/images/android-icon-foreground.png` | 1024×1024 | transparent, symbol only, inside the adaptive-icon safe zone (same size as on the tile once masked) |
+| `assets/images/android-icon-background.png` | 1024×1024 | solid `#003F2E` |
+| `assets/images/android-icon-monochrome.png` | 1024×1024 | white symbol, for Android 13+ themed icons |
+| `assets/images/splash-icon.png` | 1024×1024 | transparent symbol with margin (not cut by Android 12+ circular splash masks), shown at `imageWidth` 240 on `#003F2E` |
+| `assets/images/notification-icon.png` | 96×96 | white symbol on transparent (Android status bar) |
+| `assets/images/favicon.png` | 48×48 | rounded tile (web) |
+| `assets/brand/cafemanager-tile.svg`, `cafemanager-symbol.svg` | vector | sources of all the above |
+
+The launcher icon contains no text. To regenerate an asset, render the SVG at the size above (any SVG-to-PNG tool) and keep the same viewBox margins.
+
+### Android configuration
+- Name **CaféManager**, package `tn.cafemanager.app` (reverse domain; it cannot change once published on Google Play), version `1.0.0`, `versionCode` managed by EAS (`appVersionSource: remote`, `autoIncrement` on production builds).
+- Permissions in the final manifest: `INTERNET`, `ACCESS_NETWORK_STATE` and `ACCESS_WIFI_STATE` (connection state, expo-network), `VIBRATE`, `RECEIVE_BOOT_COMPLETED` (keeps scheduled reminders after a restart) and `POST_NOTIFICATIONS` (Android 13+, asked only when the owner turns notifications on). Removed with `android.blockedPermissions`: `SYSTEM_ALERT_WINDOW`, `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE` (the PDF is written in the app's own storage and shared through the share sheet).
+- Secure storage is excluded from Android backups (expo-secure-store backup rules), because its Keystore keys cannot be restored on another device.
+- No Face ID text on iOS (`faceIDPermission: false`): secure storage is used without biometrics.
+
+### Session security (Phase 13)
+On Android and iOS the Supabase session (access and refresh tokens) is stored with **expo-secure-store** (Android Keystore-encrypted storage, iOS Keychain with `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`), split into chunks of 1 800 characters because a session is larger than one secure value should be (`src/lib/auth/sessionStorage.ts`). The first launch after the update moves an existing session from the old expo-sqlite localStorage into secure storage and deletes the old copy, so the owner stays signed in. Sign-out deletes every chunk. On the web the browser's localStorage is still used (secure storage does not exist there). Passwords are never stored. The offline database never held tokens.
+
 ### Production build (EAS)
-`eas.json` defines two profiles. Builds need a free Expo account; nothing has been built or submitted yet.
+`eas.json` defines two profiles (validated with EAS's own `@expo/eas-json`): **preview** builds an installable **APK** (internal distribution), **production** builds an **AAB** for Google Play. Builds need a free Expo account; nothing has been built or submitted yet.
 ```bash
-npx eas-cli@latest login
-npx eas-cli@latest init                                   # links the project, adds its id to app.json
-npx eas-cli@latest env:create --environment production    # the two EXPO_PUBLIC_ variables (repeat for preview)
-npx eas-cli@latest build --platform android --profile preview      # installable APK for testing on phones
+npx eas-cli@latest login                 # your Expo account (free)
+npx eas-cli@latest init                  # creates the EAS project, adds its id to app.json (commit that change)
+# The two PUBLIC values, once per environment (same values as in your .env):
+npx eas-cli@latest env:create --environment preview --name EXPO_PUBLIC_SUPABASE_URL --value https://<project-ref>.supabase.co --visibility plaintext
+npx eas-cli@latest env:create --environment preview --name EXPO_PUBLIC_SUPABASE_ANON_KEY --value <sb_publishable_...> --visibility plaintext
+# (repeat both with --environment production before a store build)
+npx eas-cli@latest build --platform android --profile preview      # APK: download link / QR code at the end
 npx eas-cli@latest build --platform android --profile production   # AAB for Google Play
 npx eas-cli@latest build --platform ios --profile production       # needs an Apple Developer account
 ```
-- App name **CaféManager**, Android package and iOS bundle id `tn.cafemanager.app`, version `1.0.0` (`app.json`). Build numbers (`versionCode` / `buildNumber`) are managed by EAS (`appVersionSource: remote`, `autoIncrement` on production).
+- The first Android build asks to generate a keystore: answer yes; EAS keeps it (needed for every future update of the app).
+- Install the preview APK: open the build link on the phone (or scan the QR code), download, allow "install unknown apps" for the browser when Android asks, open the file.
+- Never put the secret / service_role key in EAS variables; only the two public values.
 - Change `version` in `app.json` for each public release (shown at the bottom of Paramètres).
 
 ### Deployment preparation checklist
-- [ ] Real app icon, adaptive icon, monochrome notification icon and splash image (currently Expo placeholders) — needs the owner's artwork.
-- [ ] Test a `preview` APK on at least one physical Android phone: sign-in, sales, airplane mode + sync, closing + PDF share sheet, notifications (permission, reminder, taps).
+- [x] App icon, adaptive icon, themed (monochrome) icon, notification icon and splash from the owner's logo (Phase 13).
+- [x] Session tokens in secure storage on Android / iOS (Phase 13).
+- [ ] Expo account, `eas init`, EAS environment variables (owner).
+- [ ] Test a `preview` APK on at least one physical Android phone: icon and splash, sign-in, session kept after closing the app and after a phone restart, sign-out, sales, airplane mode + sync, closing + PDF share sheet, notifications (permission, reminder, taps), themed icon on Android 13+.
 - [ ] Same on an iPhone (TestFlight) if iOS is published.
 - [ ] Supabase: public sign-ups off (done), owner account only, Free-plan limits acceptable (the project pauses after a week without activity on the Free plan).
-- [ ] EAS environment variables created for `production`.
 - [ ] Privacy policy URL and store listing texts, screenshots, contact e-mail — must come from the owner (not invented here).
 - [ ] Google Play Console account (one-time fee) and/or Apple Developer Program (yearly fee) — owner's decision and payment.
 
@@ -421,6 +460,7 @@ Legend: `[x]` implemented **and verified** · `[ ]` not done. Phases follow the 
 - [x] **Phase 10** — Offline mode and synchronisation. Verified on the real Supabase project with the owner account (2026-12-12, just after midnight Tunis time), web build at 375 px, with temporary "TEST P10" products: an online sale (5.250 DT) went through the local queue and was confirmed as n° 1; with the connection cut (browser offline + Supabase requests failing) Vente showed "Hors ligne" and the products from the device copy, and two sales showed "Vente enregistrée sur cet appareil — En attente de synchronisation." (6.750 DT and 1.500 DT), listed in Historique under "Sur cet appareil — non synchronisées" and not counted; after a full page reload (restart) both were still pending and synchronised automatically in order as n° 2 and n° 3 with their original ids, times, names, prices and totals (server total = local total). Sending one of them twice more gave back n° 2 and the count stayed 3. A third offline sale (3.750 DT) waited while the day was closed on the server; on reconnection it became "Action requise" with "La journée du 12/12/2026 est déjà clôturée…", kept unchanged on the device, not resent by "Synchroniser maintenant", not counted (Accueil 13.500 DT, 3 sales, 7 items, note "1 vente … n'est pas comptée"). An online sale on the closed day was also refused and kept as "Action requise". Historique showed no duplicate and the Phase 9 search still worked; the anon key alone was refused (401) for `sales` and `record_sale`. Test data removed afterwards (server and the browser's local database). Not tested on a physical phone.
 - [x] **Phase 11** — Notifications and smart reminders (owner's Phase 11 brief, 2026-12-12; the earlier plan listed final validation here). Verified by 34 unit tests (permission granted / denied / blocked / unavailable, master and individual switches, sync success once and never replayed, quiet for immediate sales, Action requise once with counts, pending reminder planned / cancelled / not repeated / not during a sync, closing reminder at Tunis time incl. the midnight boundary, closed day, disabled, time change, idempotent scheduling, cancel on sign-out, tap routes incl. invalid data, foreground filtering, offline planning, preferences restored after restart). Web build: Paramètres shows the notification card as unavailable in the browser and no permission is asked at start-up; the other screens still load. Android JS bundle export and expo-doctor (20/20) pass. **Not yet tested on a physical phone** (no device was connected): permission prompt, display, taps and background delivery are untested.
 - [x] **Phase 12** — Final QA, optimisation and release preparation (owner's brief, 2026-12-12). Security audit (RLS on all 6 tables, writes only through security-definer functions with a fixed `search_path`, no dynamic SQL, `anon` refused everywhere, no secret in the code or the git history, no token in the offline database). Fixes: raw server / SQL texts and ISO dates no longer reach the screen (server messages get French dates; unknown errors get a French sentence); the sale details sheet (`FormSheet`) now covers the whole screen with its own safe areas, starts below the status bar on short screens, scrolls and follows the keyboard on Android too; dead Phase 6 checkout helpers removed; Expo packages aligned with the latest SDK 58 patches (`expo-doctor` 20/20). Added `eas.json` (preview APK / production AAB, EAS environments, remote build numbers), the version at the bottom of Paramètres, and the Developer guide at the top of this file. Live regression on the real project with temporary "TEST P12" data: 28/28 server checks (statistics, comparisons, product and category figures, filters and search, closing, duplicate closing, changed figures, future closing, sale and cancellation on a closed day, closing frozen and fingerprint intact, historical names and prices, price and quantity limits, one sale for three submissions, anon refused, invalid login refused), plus in the app at 320×480: offline sale then automatic sync, sale sheet, no raw dates or horizontal overflow on the main screens. Test data removed afterwards (server and the browser's local database; the account is back to 0 sales, 0 products, 0 closings and the 6 categories). The Vente message for a closed day was checked by unit tests in this phase, not live (the app's browser session had expired; the Phase 10 live test already showed "12/12/2026" on that path). **Not tested on a physical phone; no signed APK/AAB/IPA built (needs the owner's Expo account).**
+- [x] **Phase 13** — Branding and Android release preparation (owner's brief, 2026-12-12). Owner's logo traced as a vector (94–95 % pixel overlap) and rendered into the icon, adaptive icon (foreground / background), themed monochrome icon, splash (`#003F2E`), notification icon and favicon; Expo's placeholder iOS icon removed. Session tokens moved to expo-secure-store (chunked, with a one-time move of the old session; 9 unit tests). Android permissions trimmed (`SYSTEM_ALERT_WINDOW` and storage removed), secure storage excluded from backups, no Face ID text. `eas.json` validated (preview APK, production AAB). Final Android manifest checked with `expo config --type introspect`. **Not tested on a physical phone; secure storage cannot run in the web build, so session restore on Android is covered by unit tests only. No APK built: EAS is not logged in on the PC.**
 
 Every screen shows real data from Supabase; no fake or hard-coded figures.
 
@@ -430,14 +470,14 @@ Every screen shows real data from Supabase; no fake or hard-coded figures.
 
 | Item | Status |
 |---|---|
-| **Current phase** | Phase 12 complete (final planned phase); waiting for the owner's approval before any public release |
-| **Last completed task** | Phase 12 final QA and release preparation (2026-12-12) |
+| **Current phase** | Phase 13 complete; waiting for the owner's approval |
+| **Last completed task** | Phase 13 branding and Android release preparation (2026-12-12) |
 | **Current task** | None in progress |
-| **Current blockers** | Physical-device testing and release artwork (owner) |
+| **Current blockers** | EAS login and physical-device testing (owner) |
 | **Known bugs** | None known |
-| **Latest successful tests** | On the owner's PC (Windows 11), 2026-12-12 (Phase 12): `npm run typecheck` 0 errors, `npm run lint` 0 problems, `npm test` 20 suites / 274 tests passed, `npm run test:db` 283/283 SQL checks passed (PGlite), `npx expo-doctor` 20/20. `npm audit`: 22 moderate (all through Expo's build tooling: minimatch via `@expo/fingerprint`, and jest's glob), 0 high, 0 critical; the suggested fix downgrades Expo, so not applied |
+| **Latest successful tests** | On the owner's PC (Windows 11), 2026-12-12 (Phase 13): `npm run typecheck` 0 errors, `npm run lint` 0 problems, `npm test` 21 suites / 283 tests passed, `npm run test:db` 283/283 SQL checks passed (PGlite), `npx expo-doctor` 20/20. `npm audit`: 22 moderate (all through Expo's build tooling: minimatch via `@expo/fingerprint`, and jest's glob), 0 high, 0 critical; the suggested fix downgrades Expo, so not applied |
 | **Latest build status** | 2026-12-12 (Phase 12): `npx expo export` succeeded for **web** (3.2 MB), **android** and **ios** (Hermes bytecode bundle about 4.0 MB each). No signed native binary yet: EAS builds need the owner's Expo account, and the PC has no Android SDK / macOS. Web dev build tested by hand against the real Supabase project with the owner signed in (Phases 4–10), including a 375 px phone viewport. Earlier (cloud copy) `npx expo export` succeeded for android and ios. Not yet run on a physical device |
-| **Last Git commit** | See `git log -1` ("feat: Phase 12 final QA and release preparation"), pushed to GitHub `main` |
+| **Last Git commit** | See `git log -1` ("feat: Phase 13 branding and Android release preparation"), pushed to GitHub `main` |
 
 ---
 
@@ -590,6 +630,12 @@ Chronological, newest last. Never delete earlier entries.
 - Tests (owner's PC): typecheck 0, lint 0, jest 274/274, SQL 283/283, expo-doctor 20/20, exports web / android / ios OK, npm audit 22 moderate / 0 high / 0 critical.
 - Live: 28/28 server checks and the app checks listed in section E with temporary TEST P12 data (removed afterwards, see section E).
 
+### 2026-12-12 — Session 14: Phase 13 branding and Android release preparation
+- Created: `assets/brand/cafemanager-tile.svg`, `assets/brand/cafemanager-symbol.svg`, `assets/images/notification-icon.png`, `src/lib/auth/sessionStorage.ts` and its test.
+- Replaced: `assets/images/{icon,android-icon-foreground,android-icon-background,android-icon-monochrome,splash-icon,favicon}.png`. Deleted: `assets/expo.icon/` (Expo placeholder iOS icon).
+- Modified: `app.json` (iOS icon, adaptive background `#003F2E`, splash `#003F2E` / 240, notification icon and colour, `blockedPermissions`, expo-secure-store plugin without Face ID), `src/lib/supabase.ts` (secure session storage), `package.json` / `package-lock.json` (expo-secure-store ~58.0.4 via `npx expo install`), README.
+- Tests (owner's PC): typecheck 0, lint 0, jest 21 suites / 283 tests, SQL 283/283, expo-doctor 20/20, web and android exports OK, `eas.json` validated with `@expo/eas-json`, Android manifest checked by introspection.
+
 ## H. Business Rules
 
 1. **Currency is TND** (Tunisian dinar, DT).
@@ -626,13 +672,12 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 
 ### Remaining issues before a public release (Phase 12 classification)
 - **Critical:** none found.
-- **High:** no test yet on a physical Android or iOS phone (native SQLite, airplane mode, PDF share sheet, notifications, keyboard and safe areas); app icon, adaptive icon, notification icon and splash are Expo placeholders.
-- **Medium:** the Supabase session (access and refresh tokens) is stored in expo-sqlite's key-value storage inside the app sandbox, not in the Keychain / Keystore (recommended later: `expo-secure-store` with an encrypted large-value adapter, after device tests); 22 moderate npm advisories in build tooling (no runtime code); no production binary has been built or installed yet; Supabase Free plan (pauses after inactivity, daily backups only).
+- **High:** no test yet on a physical Android or iOS phone (native SQLite, airplane mode, PDF share sheet, notifications, keyboard and safe areas); no APK built yet (EAS login needed).
+- **Medium:** secure session storage untested on a real phone (unit tests only); 22 moderate npm advisories in build tooling (no runtime code); no production binary has been built or installed yet; Supabase Free plan (pauses after inactivity, daily backups only).
 - **Low:** rejected offline sales cannot be archived from the app; reminders are planned 7 days ahead (stop if the app is not opened for a week); a day closed on another device can still get its reminder; search needs the exact sale number.
 
 ### Technical limitations
 - PostgreSQL is not installed on the owner's PC: SQL tests run there with PGlite (`npm run test:db`), which is real PostgreSQL in WebAssembly but with a stub `auth` schema, not Supabase itself.
-- App icon and splash image are still the Expo template placeholders. The Android notification icon is the default (no white monochrome icon yet).
 - Notifications (Phase 11) are untested on a physical phone; see the platform limits in section C.
 - Not yet tested on a physical Android or iOS device (only bundle exports and a web render). Offline mode was tested on the web only (simulated offline); the native SQLite file and real airplane-mode transitions are untested.
 - A sale marked "Action requise" stays on the device (never deleted, never resent); there is no button yet to archive it once the owner has dealt with it.
@@ -655,7 +700,7 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 - Product name and price snapshot on each sale line; device-generated UUIDs as sale primary keys, so `record_sale` is idempotent.
 - **Sales are written only through security-definer SQL functions**; clients have read-only access to `sales`, `sale_items`, `daily_closures`. Totals are recomputed on the server.
 - `sale_number` is assigned by the server per owner (sequential, locked per owner). Offline sales show "Vente locale" + the start of their id until the server gives them a number.
-- Supabase session stored with `expo-sqlite/localStorage` (no extra AsyncStorage dependency; SQLite is needed for offline anyway).
+- Supabase session stored with `expo-sqlite/localStorage` until Phase 12; since Phase 13 in expo-secure-store on Android / iOS (chunked, old session moved once), browser localStorage on web.
 - **Auth:** email + password for one owner, created in the dashboard; no sign-up screen. Route protection with Expo Router `Stack.Protected`. Sign-out uses scope `local` so it works offline, and warns when sales are not yet on the server (Phase 10).
 - **Charts without a library.** `react-native-gifted-charts` was planned, but simple bar charts built with views (`src/components/stats/BarChart.tsx`) cover the needs, add no dependency (no `react-native-svg`), work in Expo Go and on the web, and stay readable on a phone (bars share the width or scroll horizontally; tap a bar for its value).
 - **Statistics in one request:** `stats_report` (security invoker, RLS applies) returns totals, comparison, days, hours, products and categories as JSON. The app checks every number is a non-negative integer before showing it.
@@ -688,7 +733,7 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 
 The first item is the exact next task.
 
-1. **Wait for the owner's approval** (Phase 12 was the final planned phase; no public release without it).
-2. Owner: provide the app icon / splash artwork, create a free Expo account, then build a `preview` APK (see the Developer guide) and test it on an Android phone.
+1. **Wait for the owner's approval** of Phase 13 (no public release without it).
+2. Owner: create a free Expo account, run the commands in "Production build (EAS)", install the preview APK on an Android phone and go through the device checklist.
 3. Recommended: test Phases 4–11 on an Android phone with Expo Go (`npx expo start`, scan the QR code): airplane mode during sales, notifications (permission, closing reminder, taps), "Partager le rapport PDF" (native share sheet).
 
