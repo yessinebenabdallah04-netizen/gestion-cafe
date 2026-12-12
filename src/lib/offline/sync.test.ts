@@ -337,6 +337,8 @@ describe('failure classification', () => {
 
   it('rejects what the server refused after checking it', () => {
     for (const code of ['P0001', '22023', '23503', '23505', '23514']) expect(classifyFailure({ code, message: 'x' }).kind).toBe('rejected');
+    expect(classifyFailure({ code: '23514', message: 'new row violates check constraint "x"' }).message).not.toMatch(/violates|constraint/);
+    expect(classifyFailure({ code: 'XX000', message: 'internal error at line 3' }).message).toBe('Erreur inattendue du serveur. Nouvel essai automatique.');
     expect(classifyFailure({ code: 'P0001', message: 'La journée du 2026-12-10 est déjà clôturée' }).message).toContain(
       'Une journée clôturée ne peut plus recevoir de vente',
     );

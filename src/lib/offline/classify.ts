@@ -53,12 +53,15 @@ export function classifyFailure(error: unknown): SyncFailure {
   return {
     kind: 'retry',
     code: typeof code === 'string' && code ? code : 'unknown',
-    message: text ? `Erreur du serveur (${text}). Nouvel essai automatique.` : 'Erreur inattendue. Nouvel essai automatique.',
+    // The raw server text may be technical (English, SQL): never shown, the code is kept for diagnosis.
+    message: 'Erreur inattendue du serveur. Nouvel essai automatique.',
   };
 }
 
 function rejectionMessage(code: string, rawText: string): string {
-  const serverText = frenchDates(rawText);
+  // Only CaféManager's own server messages (P0001, 22023, written in French) are shown;
+  // PostgreSQL's technical texts (constraints, formats) are replaced by a plain sentence.
+  const serverText = code === 'P0001' || code === '22023' ? frenchDates(rawText) : '';
   const reason = serverText ? (serverText.endsWith('.') ? serverText : `${serverText}.`) : '';
   if (code === 'P0001' && /clôtur/i.test(serverText)) {
     return `${reason} Une journée clôturée ne peut plus recevoir de vente : cette vente reste sur cet appareil et n’est pas comptée.`;

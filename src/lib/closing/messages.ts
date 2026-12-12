@@ -1,5 +1,6 @@
 import { isNetworkError } from '@/lib/errors';
 import { ReportFormatError } from '@/lib/stats/report';
+import { serverSentence } from '@/lib/offline/text';
 
 export const CLOSING_MESSAGES = {
   network: 'Connexion impossible. Vérifiez votre connexion puis réessayez.',
@@ -42,6 +43,6 @@ export function closingErrorMessage(error: unknown, action: 'load' | 'close' | '
   if (code === '28000' || code === '42501' || code === 'PGRST301' || code === 'PGRST303')
     return CLOSING_MESSAGES.session;
   if ((code === '22023' || code === 'P0001') && typeof message === 'string' && message)
-    return message.endsWith('.') ? message : `${message}.`;
+    return serverSentence(message);
   return CLOSING_MESSAGES[action];
 }

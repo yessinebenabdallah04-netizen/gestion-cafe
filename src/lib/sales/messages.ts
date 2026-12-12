@@ -6,6 +6,7 @@ import { isNetworkError } from '@/lib/errors';
 import { formatMillimes, sumMillimes, type Millimes } from '@/lib/money';
 import { BUSINESS_TIMEZONE, formatBusinessDateFr, type BusinessDate } from '@/lib/dates';
 import type { Sale } from '@/types/models';
+import { serverSentence } from '@/lib/offline/text';
 
 export const SALE_MESSAGES = {
   networkRecord:
@@ -30,35 +31,13 @@ export function saleErrorMessage(error: unknown, action: 'record' | 'cancel' | '
   if (!error || typeof error !== 'object') return SALE_MESSAGES.unknown;
   const { code, message } = error as PgErrorShape;
   if (typeof code === 'string' && SERVER_MESSAGE_CODES.has(code) && typeof message === 'string' && message) {
-    return message.endsWith('.') ? message : `${message}.`;
+    return serverSentence(message);
   }
   if (code === '23503') return SALE_MESSAGES.productGone;
   if (code === 'P0002' || code === 'PGRST116') return SALE_MESSAGES.notFound;
   if (code === '23514' && action === 'cancel') return SALE_MESSAGES.reasonTooLong;
   if (code === '28000' || code === '42501' || code === 'PGRST301' || code === 'PGRST303') return SALE_MESSAGES.session;
   return SALE_MESSAGES.unknown;
-}
-
-/**
- * A recording attempt whose outcome is unknown: the request failed on the
- * network, so the server may or may not have recorded the sale.
- */
-export type UncertainAttempt = { saleId: string; cartKey: string };
-
-export type SaleIdDecision =
-  /** Use this id (a retry of the same cart reuses the uncertain id: the server ignores duplicates). */
-  | { kind: 'use'; saleId: string }
-  /** The cart changed after an uncertain attempt: first check whether that attempt was recorded. */
-  | { kind: 'checkPrevious'; previousId: string };
-
-export function chooseSaleId(uncertain: UncertainAttempt | null, cartKey: string, newId: () => string): SaleIdDecision {
-  if (!uncertain) return { kind: 'use', saleId: newId() };
-  if (uncertain.cartKey === cartKey) return { kind: 'use', saleId: uncertain.saleId };
-  return { kind: 'checkPrevious', previousId: uncertain.saleId };
-}
-
-export function previousSaleRecordedMessage(sale: Pick<Sale, 'sale_number' | 'total_millimes'>): string {
-  return `La tentative précédente avait bien été enregistrée (vente n° ${sale.sale_number}, ${formatMillimes(sale.total_millimes)}). Votre vente modifiée n’a pas encore été enregistrée : vérifiez l’historique, puis validez à nouveau si nécessaire.`;
 }
 
 export function saleRecordedMessage(sale: Pick<Sale, 'sale_number' | 'total_millimes'>): string {

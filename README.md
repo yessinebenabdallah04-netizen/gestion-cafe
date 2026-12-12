@@ -4,7 +4,120 @@
 > Every development session must start by reading it completely and end by updating it.
 > It must always describe the **real, verified** state of the codebase, not the planned one.
 
-**Last updated:** 2026-12-12 · **Source of truth:** the local folder `C:\Users\MSI\Desktop\gestion-cafe` on the owner's PC, backed up to GitHub `main` · **Current phase:** Phase 11 done (notifications and reminders; unit-tested and checked in the web build, not yet on a physical phone) · **Next task:** Phase 12, after the owner's go (see [J. Next Steps](#j-next-steps))
+**Last updated:** 2026-12-12 · **Source of truth:** the local folder `C:\Users\MSI\Desktop\gestion-cafe` on the owner's PC, backed up to GitHub `main` · **Current phase:** Phase 12 done (final QA and release preparation). **Not yet production-ready:** physical-device tests and real app artwork are still missing · **Next task:** owner's approval, then device testing and store preparation (see [J. Next Steps](#j-next-steps))
+
+---
+
+## Developer guide (start here)
+
+### What CaféManager is
+A French mobile app (Android, iOS, plus a web build used for testing) for **one café owner**: record sales at the counter, even without Internet, follow revenue and best sellers, close each business day and share the day's PDF report. Currency **TND, shown as "5.250 DT"** (amounts stored as integer millimes), business time zone **Africa/Tunis**, interface in French. Backend: Supabase (PostgreSQL, Auth, Row Level Security).
+
+### Features
+| Area | What it does |
+|---|---|
+| Sign-in | Email + password for the single owner (account created in the Supabase dashboard; no sign-up screen). Session kept on the device; every screen except Connexion is protected. |
+| Produits et catégories | Create, edit, reorder, deactivate products and categories; prices typed in DT, stored in millimes, max 10 000 DT. |
+| Vente | Product grid → sale sheet → confirmation. Every sale is saved on the device first, then sent to the server (works offline). |
+| Accueil / Stats | Today vs yesterday; day, week, month or custom period with comparisons, charts, product and category figures. Gross revenue only, always labelled "ce n'est pas le bénéfice". |
+| Historique | Sales by day, details, cancellation with reason (not on a closed day), filters (period, status, product, sale number) with a summary. |
+| Clôture | Review the day's figures, confirm once; the closing is stored as a frozen snapshot with an integrity fingerprint; history of closings; French A4 PDF to share or save. |
+| Synchronisation | Connection state, sales waiting to be sent, sales refused by the server ("Action requise", kept unchanged), manual "Synchroniser maintenant". |
+| Notifications | Optional local notifications (sync result, Action requise, pending reminder, daily closing reminder at a chosen Tunis time). Off until the owner turns them on. |
+
+### Technology stack
+Expo SDK 58 (managed workflow, Continuous Native Generation: no `android/` or `ios/` folders in git), React Native 0.88, React 19.3, TypeScript 6 (strict), Expo Router, Supabase JS v2, expo-sqlite (offline queue and session storage), expo-network, expo-crypto, expo-print / expo-sharing / expo-file-system (PDF), expo-notifications. Tests: Jest (jest-expo) for the app, PGlite (PostgreSQL in WebAssembly) for the SQL. Full list in section C.
+
+### Architecture in one paragraph
+Screens live in `src/app/` (Expo Router; tabs in `src/app/(tabs)/`), reusable UI in `src/components/`, all business logic in `src/lib/` (pure, unit-tested modules plus thin `api.ts` files that call Supabase). The database is the authority: clients can only **read** sales, sale lines and closings; every write goes through SQL functions (`record_sale`, `cancel_sale`, `close_day`) that recompute totals, check the owner, the limits and closed days. RLS limits every table to `owner_id = auth.uid()`. Offline, sales wait in a local SQLite queue and are resent with the same UUID until the server answers (the server ignores a UUID it already has). Details: section C and [docs/architecture.md](docs/architecture.md).
+
+### Install and run (development)
+Requirements: Node.js 20+ (tested with Node 24), npm, the **Expo Go** app on an Android or iOS phone, and a Supabase project (see below).
+```bash
+git clone https://github.com/yessinebenabdallah04-netizen/gestion-cafe.git
+cd gestion-cafe
+npm install
+cp .env.example .env        # then fill the two values (see "Environment configuration")
+npx expo start              # scan the QR code with Expo Go; press w for the web build
+```
+Every native module used is included in Expo Go, so no development build is needed to work on the app.
+
+### Environment configuration
+Only two variables, both **public** (they are embedded in the app):
+
+| Variable | Value |
+|---|---|
+| `EXPO_PUBLIC_SUPABASE_URL` | `https://<project-ref>.supabase.co` (*Project Settings → Data API*) |
+| `EXPO_PUBLIC_SUPABASE_ANON_KEY` | the **publishable** key `sb_publishable_…` (or the legacy anon key) |
+
+- Development: put them in `.env` (git-ignored; only `.env.example` is committed). Restart with `npx expo start -c` after a change.
+- EAS builds run in the cloud and do not see your `.env`: create the same two variables in the EAS project for each environment (`npx eas-cli@latest env:create --environment preview` and `--environment production`, visibility "plain text" or "sensitive"; they are public keys anyway). `eas.json` maps the `preview` and `production` build profiles to those environments.
+- Use a separate Supabase project for testing if you need one; production points at the owner's project.
+- **Never** use the secret key (`sb_secret_…`) or the `service_role` key anywhere in the app: `src/lib/supabase-config.ts` refuses them and the app would not start.
+
+### Supabase setup and database migrations
+The schema is in `supabase/migrations/` and must be applied **once, in file-name order**:
+1. `20261211120000_initial_schema.sql` — tables, RLS, sale functions, default categories trigger
+2. `20261211130000_auth_hardening.sql` — removes dangerous default grants, limits profile updates
+3. `20261211140000_catalog_rules.sql` — price cap 10 000 DT
+4. `20261211150000_sales_rules.sql` — sale limits in `record_sale`
+5. `20261211160000_stats_report.sql` — statistics in one request
+6. `20261211170000_daily_closing.sql` — closing snapshot, fingerprint, closed-day guards
+7. `20261211180000_sales_history.sql` — history filters (read-only)
+
+New project: follow "How to set up Supabase" in section C (create the project, run the 7 files in the SQL Editor, turn off public sign-ups, create the owner user **after** the migrations). The live project already has all 7 applied (2026-12-11).
+
+Deploying a future migration safely:
+1. Add a new file `supabase/migrations/<YYYYMMDDHHMMSS>_<name>.sql`; never edit a file that is already applied.
+2. Add SQL checks in `supabase/tests/` and run `npm run test:db` until everything passes.
+3. Back up first: *Database → Backups* (the Free plan has no point-in-time restore; export the data or take a manual dump if it matters).
+4. Paste the file in *SQL Editor* and run it once (or use `supabase db push` with the Supabase CLI linked to the project). Check the result in *Table Editor / Database → Functions*.
+5. Never run `supabase/tests/*.sql` on the real project: they create and delete test data.
+
+### Commands
+| Command | What it does |
+|---|---|
+| `npx expo start` | Development server (Expo Go / web) |
+| `npm run typecheck` | TypeScript check (`tsc --noEmit`) |
+| `npm run lint` | ESLint (`expo lint`) |
+| `npm test` | App unit tests (Jest) |
+| `npm run test:db` | All migrations + SQL checks in PGlite (no Docker or PostgreSQL needed) |
+| `npm run check` | typecheck + lint + unit tests |
+| `npx expo-doctor` | Expo dependency and configuration check |
+| `npx expo export --platform web` | Production web build into `dist/` |
+
+### Offline mode and notifications
+See "Offline mode and synchronisation (Phase 10)" and "Notifications and reminders (Phase 11)" in section C: SQLite schema, sync workflow, conflict handling, permission flow and platform limits. To test offline on a phone: make a sale in airplane mode, close and reopen the app, turn airplane mode off, then open Synchronisation. To test notifications: Paramètres → Notifications → turn on, set the closing reminder a few minutes ahead, put the app in the background.
+
+### Production build (EAS)
+`eas.json` defines two profiles. Builds need a free Expo account; nothing has been built or submitted yet.
+```bash
+npx eas-cli@latest login
+npx eas-cli@latest init                                   # links the project, adds its id to app.json
+npx eas-cli@latest env:create --environment production    # the two EXPO_PUBLIC_ variables (repeat for preview)
+npx eas-cli@latest build --platform android --profile preview      # installable APK for testing on phones
+npx eas-cli@latest build --platform android --profile production   # AAB for Google Play
+npx eas-cli@latest build --platform ios --profile production       # needs an Apple Developer account
+```
+- App name **CaféManager**, Android package and iOS bundle id `tn.cafemanager.app`, version `1.0.0` (`app.json`). Build numbers (`versionCode` / `buildNumber`) are managed by EAS (`appVersionSource: remote`, `autoIncrement` on production).
+- Change `version` in `app.json` for each public release (shown at the bottom of Paramètres).
+
+### Deployment preparation checklist
+- [ ] Real app icon, adaptive icon, monochrome notification icon and splash image (currently Expo placeholders) — needs the owner's artwork.
+- [ ] Test a `preview` APK on at least one physical Android phone: sign-in, sales, airplane mode + sync, closing + PDF share sheet, notifications (permission, reminder, taps).
+- [ ] Same on an iPhone (TestFlight) if iOS is published.
+- [ ] Supabase: public sign-ups off (done), owner account only, Free-plan limits acceptable (the project pauses after a week without activity on the Free plan).
+- [ ] EAS environment variables created for `production`.
+- [ ] Privacy policy URL and store listing texts, screenshots, contact e-mail — must come from the owner (not invented here).
+- [ ] Google Play Console account (one-time fee) and/or Apple Developer Program (yearly fee) — owner's decision and payment.
+
+### Release checklist (each release)
+1. `npm run check`, `npm run test:db`, `npx expo-doctor` all green.
+2. New migrations applied to production (see above), after a backup.
+3. Bump `version` in `app.json`; commit and push.
+4. `eas build --profile production` for each platform; install the build on a phone and smoke-test.
+5. `eas submit` (Play internal testing / TestFlight first), then promote to production in the store consoles.
+6. Tag the commit (`git tag v1.0.0 && git push --tags`) and note the release in section G.
 
 ---
 
@@ -164,7 +277,7 @@ The full architecture, folder tree, decisions, data model, sync strategy, test p
 
 ### How to set up Supabase (owner, for a new project)
 1. Create a project on supabase.com (region close to Tunisia, e.g. Frankfurt or Paris).
-2. Open *SQL Editor → New query*, paste `supabase/migrations/20261211120000_initial_schema.sql`, *Run*; then the same with `supabase/migrations/20261211130000_auth_hardening.sql`. Run each **once, in this order**. Never run the files in `supabase/tests/` on the real project.
+2. Open *SQL Editor → New query*, paste `supabase/migrations/20261211120000_initial_schema.sql`, *Run*; then the same with each following file of `supabase/migrations/` (7 files, see the Developer guide). Run each **once, in file-name order**. Never run the files in `supabase/tests/` on the real project.
 3. *Authentication → Sign In / Providers*: turn off "Allow new users to sign up" (single owner).
 4. Copy `.env.example` to `.env` and fill `EXPO_PUBLIC_SUPABASE_URL` (*Project Settings → Data API*) and `EXPO_PUBLIC_SUPABASE_ANON_KEY` (*Project Settings → API Keys*: publishable key, or legacy anon key). Never the secret / service_role key. Restart with `npx expo start -c`.
 5. *Authentication → Users → Add user → Create new user*: the owner's email and password, "Auto Confirm User" ticked. Create it **after** step 2 so the profile and 6 default categories are created automatically.
@@ -233,7 +346,7 @@ The full architecture, folder tree, decisions, data model, sync strategy, test p
 **How to test notifications.** On an Android phone with Expo Go (`npx expo start`, scan the QR code): Paramètres → turn on "Notifications globales" (the system asks once) → set the closing reminder 15 min ahead → put the app in the background and wait. Offline sales: airplane mode, sell, come back online after more than 2 min → "Synchronisation terminée". Tap each notification to check the screen it opens. Automated: `npx jest src/lib/notifications`.
 
 ### Main dependencies (installed)
-`expo ~58.1.2`, `expo-router ~58.0.35`, `react-native 0.88.2`, `react 19.3.0`, `@expo/vector-icons ^15.0.2`, `react-native-safe-area-context`, `react-native-screens`, `react-native-gesture-handler`, `react-native-reanimated`, `expo-crypto ~58.0.9` (device-generated sale UUIDs, Phase 6), `expo-print ~58.0.9`, `expo-sharing ~58.0.24` (config plugin added to `app.json`) and `expo-file-system ~58.0.17` (closing PDF, Phase 8), `expo-sqlite ~58.0.18` (local database, also used by the Supabase session storage) `expo-network ~58.0.6` (connection state, Phase 10) and `expo-notifications ~58.1.11` (local notifications, config plugin in `app.json`, Phase 11). Dev: `typescript ~6.0.3`, `jest ^30`, `jest-expo ~58.0.16`, `eslint ^9`, `eslint-config-expo ~58.0.4`.
+`expo ~58.1.3`, `expo-router ~58.1.0`, `react-native 0.88.2`, `react 19.3.0`, `@expo/vector-icons ^15.0.2`, `react-native-safe-area-context`, `react-native-screens`, `react-native-gesture-handler`, `react-native-reanimated`, `expo-crypto ~58.0.9` (device-generated sale UUIDs, Phase 6), `expo-print ~58.0.9`, `expo-sharing ~58.0.24` (config plugin added to `app.json`) and `expo-file-system ~58.0.17` (closing PDF, Phase 8), `expo-sqlite ~58.0.19` (local database, also used by the Supabase session storage) `expo-network ~58.0.6` (connection state, Phase 10) and `expo-notifications ~58.1.11` (local notifications, config plugin in `app.json`, Phase 11). Dev: `typescript ~6.0.3`, `jest ^30`, `jest-expo ~58.0.16`, `eslint ^9`, `eslint-config-expo ~58.0.4`.
 
 ---
 
@@ -307,7 +420,7 @@ Legend: `[x]` implemented **and verified** · `[ ]` not done. Phases follow the 
 - [x] **Phase 9** — Advanced sales history and filters. Verified on the real Supabase project with the owner account (2026-12-11), with temporary "TEST P9" products (one renamed, repriced and deactivated after its sales) and 7 sales from 30 Nov to 11 Dec, one cancelled, 30 Nov closed. 16 filter combinations through the API matched figures worked out by hand (e.g. all: 6 completed, 1 cancelled, 23.000 DT, 12 items, average 3.833 DT; week 07–11/12: 4 / 1 / 18.500 DT / 9 / 4.625 DT; week + completed + Express: only n° 7, 3.750 DT; the deactivated product: n° 6 and n° 2, its 4 units at the historical 2.000 DT = 8.000 DT). Tunis boundaries: the sale at 00:30 on Monday 7 Dec is in that week, the one at 23:30 on Sunday 6 Dec is not, and a custom range ending on 6 Dec includes it. In the app at 375 px: every preset, custom dates (start after end, future end and 31/11 refused), status, product, sale number search (n° 5 found, n° 99 "Aucune vente n° 99", letters refused, no request while typing), combined filters with removable chips, "Réinitialiser les filtres" back to all 7 sales, sale details (Tunis time, historical lines, cancellation reason), closed-day sale without the cancel button (and `cancel_sale` refused by the server, P0001), error state and "Réessayer" after a simulated network failure. Isolation: the anon key alone is refused (401) for the three functions; a different signed-in owner (simulated in a rolled-back SQL transaction) sees 0 sales, 0 products and a zero summary. Accueil, Clôture and Historique des clôtures still showed the same data. Test data removed afterwards. The 20 000-sale performance test ran in PGlite only, not on the real project.
 - [x] **Phase 10** — Offline mode and synchronisation. Verified on the real Supabase project with the owner account (2026-12-12, just after midnight Tunis time), web build at 375 px, with temporary "TEST P10" products: an online sale (5.250 DT) went through the local queue and was confirmed as n° 1; with the connection cut (browser offline + Supabase requests failing) Vente showed "Hors ligne" and the products from the device copy, and two sales showed "Vente enregistrée sur cet appareil — En attente de synchronisation." (6.750 DT and 1.500 DT), listed in Historique under "Sur cet appareil — non synchronisées" and not counted; after a full page reload (restart) both were still pending and synchronised automatically in order as n° 2 and n° 3 with their original ids, times, names, prices and totals (server total = local total). Sending one of them twice more gave back n° 2 and the count stayed 3. A third offline sale (3.750 DT) waited while the day was closed on the server; on reconnection it became "Action requise" with "La journée du 12/12/2026 est déjà clôturée…", kept unchanged on the device, not resent by "Synchroniser maintenant", not counted (Accueil 13.500 DT, 3 sales, 7 items, note "1 vente … n'est pas comptée"). An online sale on the closed day was also refused and kept as "Action requise". Historique showed no duplicate and the Phase 9 search still worked; the anon key alone was refused (401) for `sales` and `record_sale`. Test data removed afterwards (server and the browser's local database). Not tested on a physical phone.
 - [x] **Phase 11** — Notifications and smart reminders (owner's Phase 11 brief, 2026-12-12; the earlier plan listed final validation here). Verified by 34 unit tests (permission granted / denied / blocked / unavailable, master and individual switches, sync success once and never replayed, quiet for immediate sales, Action requise once with counts, pending reminder planned / cancelled / not repeated / not during a sync, closing reminder at Tunis time incl. the midnight boundary, closed day, disabled, time change, idempotent scheduling, cancel on sign-out, tap routes incl. invalid data, foreground filtering, offline planning, preferences restored after restart). Web build: Paramètres shows the notification card as unavailable in the browser and no permission is asked at start-up; the other screens still load. Android JS bundle export and expo-doctor (20/20) pass. **Not yet tested on a physical phone** (no device was connected): permission prompt, display, taps and background delivery are untested.
-- [ ] **Phase 12** — To be defined by the owner (e.g. final testing and validation on Android and iOS devices)
+- [x] **Phase 12** — Final QA, optimisation and release preparation (owner's brief, 2026-12-12). Security audit (RLS on all 6 tables, writes only through security-definer functions with a fixed `search_path`, no dynamic SQL, `anon` refused everywhere, no secret in the code or the git history, no token in the offline database). Fixes: raw server / SQL texts and ISO dates no longer reach the screen (server messages get French dates; unknown errors get a French sentence); the sale details sheet (`FormSheet`) now covers the whole screen with its own safe areas, starts below the status bar on short screens, scrolls and follows the keyboard on Android too; dead Phase 6 checkout helpers removed; Expo packages aligned with the latest SDK 58 patches (`expo-doctor` 20/20). Added `eas.json` (preview APK / production AAB, EAS environments, remote build numbers), the version at the bottom of Paramètres, and the Developer guide at the top of this file. Live regression on the real project with temporary "TEST P12" data: 28/28 server checks (statistics, comparisons, product and category figures, filters and search, closing, duplicate closing, changed figures, future closing, sale and cancellation on a closed day, closing frozen and fingerprint intact, historical names and prices, price and quantity limits, one sale for three submissions, anon refused, invalid login refused), plus in the app at 320×480: offline sale then automatic sync, sale sheet, no raw dates or horizontal overflow on the main screens. Test data removed afterwards (server and the browser's local database; the account is back to 0 sales, 0 products, 0 closings and the 6 categories). The Vente message for a closed day was checked by unit tests in this phase, not live (the app's browser session had expired; the Phase 10 live test already showed "12/12/2026" on that path). **Not tested on a physical phone; no signed APK/AAB/IPA built (needs the owner's Expo account).**
 
 Every screen shows real data from Supabase; no fake or hard-coded figures.
 
@@ -317,14 +430,14 @@ Every screen shows real data from Supabase; no fake or hard-coded figures.
 
 | Item | Status |
 |---|---|
-| **Current phase** | Phase 11 complete; Phase 12 next (not started, waiting for the owner) |
-| **Last completed task** | Phase 11 notifications and reminders (2026-12-12; unit tests and web build, no physical device yet) |
+| **Current phase** | Phase 12 complete (final planned phase); waiting for the owner's approval before any public release |
+| **Last completed task** | Phase 12 final QA and release preparation (2026-12-12) |
 | **Current task** | None in progress |
-| **Current blockers** | None |
+| **Current blockers** | Physical-device testing and release artwork (owner) |
 | **Known bugs** | None known |
-| **Latest successful tests** | On the owner's PC (Windows 11), 2026-12-12: `npm run typecheck` 0 errors, `npm run lint` 0 problems, `npm test` 20 suites / 277 tests passed, `npm run test:db` 283/283 SQL checks passed (PGlite), `npx expo-doctor` 20/20 |
-| **Latest build status** | `npx expo export --platform web` succeeded on the owner's PC (2026-12-12, Phase 11, includes the SQLite wasm); `npx expo export --platform android` (JS bundle) succeeded too. Web dev build tested by hand against the real Supabase project with the owner signed in (Phases 4–10), including a 375 px phone viewport. Earlier (cloud copy) `npx expo export` succeeded for android and ios. Not yet run on a physical device |
-| **Last Git commit** | See `git log -1` ("feat: Phase 11 notifications and reminders"), pushed to GitHub `main` |
+| **Latest successful tests** | On the owner's PC (Windows 11), 2026-12-12 (Phase 12): `npm run typecheck` 0 errors, `npm run lint` 0 problems, `npm test` 20 suites / 274 tests passed, `npm run test:db` 283/283 SQL checks passed (PGlite), `npx expo-doctor` 20/20. `npm audit`: 22 moderate (all through Expo's build tooling: minimatch via `@expo/fingerprint`, and jest's glob), 0 high, 0 critical; the suggested fix downgrades Expo, so not applied |
+| **Latest build status** | 2026-12-12 (Phase 12): `npx expo export` succeeded for **web** (3.2 MB), **android** and **ios** (Hermes bytecode bundle about 4.0 MB each). No signed native binary yet: EAS builds need the owner's Expo account, and the PC has no Android SDK / macOS. Web dev build tested by hand against the real Supabase project with the owner signed in (Phases 4–10), including a 375 px phone viewport. Earlier (cloud copy) `npx expo export` succeeded for android and ios. Not yet run on a physical device |
+| **Last Git commit** | See `git log -1` ("feat: Phase 12 final QA and release preparation"), pushed to GitHub `main` |
 
 ---
 
@@ -470,6 +583,13 @@ Chronological, newest last. Never delete earlier entries.
 
 ---
 
+### 2026-12-12 — Session 13: Phase 12 final QA and release preparation
+- Audit: README, structure, screens, auth, all 7 migrations (RLS, grants, security-definer functions, triggers), offline queue, notifications, closing and PDF, tests, dependencies, git history (secret scan: only test fixtures; only `.env.example` ever tracked).
+- Modified: `src/components/ui/FormSheet.tsx` (full-screen modal with its own safe areas, translucent Android bars, keyboard on Android, sheet shrinks and scrolls), `src/lib/offline/{classify.ts, OfflineProvider.tsx, text.ts}` (no raw server or storage texts; `serverSentence` adds French dates), `src/lib/{sales,closing,stats}/messages.ts` (use `serverSentence`), `src/lib/sales/messages.ts` (removed the unused Phase 6 `chooseSaleId` / `previousSaleRecordedMessage`), tests `src/lib/sales/messages.test.ts` and `src/lib/offline/sync.test.ts`, `src/app/(tabs)/parametres.tsx` (version line), `package.json` / `package-lock.json` (`npx expo install --fix`: expo 58.1.3, expo-router 58.1.0, expo-sqlite 58.0.19; expo-file-system resolved to 58.0.18 in the lockfile), README (Developer guide, checklists, issue classification).
+- Created: `eas.json`.
+- Tests (owner's PC): typecheck 0, lint 0, jest 274/274, SQL 283/283, expo-doctor 20/20, exports web / android / ios OK, npm audit 22 moderate / 0 high / 0 critical.
+- Live: 28/28 server checks and the app checks listed in section E with temporary TEST P12 data (removed afterwards, see section E).
+
 ## H. Business Rules
 
 1. **Currency is TND** (Tunisian dinar, DT).
@@ -503,6 +623,12 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 
 ### Known bugs
 - None known.
+
+### Remaining issues before a public release (Phase 12 classification)
+- **Critical:** none found.
+- **High:** no test yet on a physical Android or iOS phone (native SQLite, airplane mode, PDF share sheet, notifications, keyboard and safe areas); app icon, adaptive icon, notification icon and splash are Expo placeholders.
+- **Medium:** the Supabase session (access and refresh tokens) is stored in expo-sqlite's key-value storage inside the app sandbox, not in the Keychain / Keystore (recommended later: `expo-secure-store` with an encrypted large-value adapter, after device tests); 22 moderate npm advisories in build tooling (no runtime code); no production binary has been built or installed yet; Supabase Free plan (pauses after inactivity, daily backups only).
+- **Low:** rejected offline sales cannot be archived from the app; reminders are planned 7 days ahead (stop if the app is not opened for a week); a day closed on another device can still get its reminder; search needs the exact sale number.
 
 ### Technical limitations
 - PostgreSQL is not installed on the owner's PC: SQL tests run there with PGlite (`npm run test:db`), which is real PostgreSQL in WebAssembly but with a stub `auth` schema, not Supabase itself.
@@ -562,6 +688,7 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 
 The first item is the exact next task.
 
-1. **Phase 12** (not started; wait for the owner's go and brief).
-2. Recommended: test Phases 4–11 on an Android phone with Expo Go (`npx expo start`, scan the QR code): airplane mode during sales, notifications (permission, closing reminder, taps), "Partager le rapport PDF" (native share sheet).
+1. **Wait for the owner's approval** (Phase 12 was the final planned phase; no public release without it).
+2. Owner: provide the app icon / splash artwork, create a free Expo account, then build a `preview` APK (see the Developer guide) and test it on an Android phone.
+3. Recommended: test Phases 4–11 on an Android phone with Expo Go (`npx expo start`, scan the QR code): airplane mode during sales, notifications (permission, closing reminder, taps), "Partager le rapport PDF" (native share sheet).
 

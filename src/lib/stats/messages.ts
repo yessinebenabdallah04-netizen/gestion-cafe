@@ -1,6 +1,7 @@
 import { isNetworkError } from '@/lib/errors';
 
 import { ReportFormatError } from './report';
+import { serverSentence } from '@/lib/offline/text';
 
 export const STATS_MESSAGES = {
   network:
@@ -20,7 +21,7 @@ export function statsErrorMessage(error: unknown): string {
   if (!error || typeof error !== 'object') return STATS_MESSAGES.unknown;
   const { code, message } = error as PgErrorShape;
   if (code === '22023' && typeof message === 'string' && message)
-    return message.endsWith('.') ? message : `${message}.`;
+    return serverSentence(message);
   if (code === '28000' || code === '42501' || code === 'PGRST301' || code === 'PGRST303') return STATS_MESSAGES.session;
   return STATS_MESSAGES.unknown;
 }

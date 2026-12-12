@@ -116,12 +116,9 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         setDeviceId(device);
         setClockOffsetMs(offset === null ? null : Number(offset));
         setDb(opened);
-      } catch (error) {
+      } catch {
         if (active) {
-          setDbError(
-            'Le stockage local de cet appareil ne fonctionne pas : les ventes hors ligne sont impossibles. ' +
-              (error instanceof Error ? error.message : ''),
-          );
+          setDbError('Le stockage local de cet appareil ne fonctionne pas : les ventes hors ligne sont impossibles.');
         }
       }
     })();
@@ -185,11 +182,11 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
           setClockOffsetMs(result.clockOffsetMs);
         }
         if (result.synced > 0) setSyncVersion((v) => v + 1);
-      } catch (error) {
+      } catch {
         setLastFailure({
           kind: 'retry',
           code: 'local',
-          message: 'Erreur du stockage local pendant la synchronisation : ' + (error instanceof Error ? error.message : ''),
+          message: 'Erreur du stockage local pendant la synchronisation. Nouvel essai automatique.',
         });
       } finally {
         setSyncing(false);
@@ -238,7 +235,8 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
           ok: false,
           message:
             'La vente n’a pas pu être enregistrée sur cet appareil : rien n’a été enregistré. ' +
-            (error instanceof Error ? error.message : ''),
+            // Our own validation messages are French; a storage engine error is not shown as such.
+            (error instanceof store.LocalSaleError ? error.message : 'Réessayez.'),
         };
       }
       await reloadLocal();

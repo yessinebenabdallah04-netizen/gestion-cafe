@@ -1,3 +1,4 @@
+import Constants from 'expo-constants';
 import { Link } from 'expo-router';
 import { useState } from 'react';
 import { View, StyleSheet } from 'react-native';
@@ -49,6 +50,9 @@ export default function SettingsScreen() {
             : 'Supabase non configuré : ajoutez vos clés publiques dans .env'}
         </AppText>
       </Card>
+      <AppText variant="caption" color="textSecondary" style={styles.version}>
+        CaféManager · version {Constants.expoConfig?.version ?? '—'}
+      </AppText>
     </Screen>
   );
 }
@@ -114,5 +118,6 @@ function AccountCard() {
 }
 
 const styles = StyleSheet.create({
+  version: { textAlign: 'center' },
   actions: { gap: spacing.sm },
 });

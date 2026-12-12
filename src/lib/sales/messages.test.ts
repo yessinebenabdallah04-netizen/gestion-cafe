@@ -1,12 +1,10 @@
 import type { Sale } from '@/types/models';
 
 import {
-  chooseSaleId,
   formatSaleDay,
   formatSaleTime,
   groupSalesByDay,
   itemCountLabel,
-  previousSaleRecordedMessage,
   SALE_MESSAGES,
   saleErrorMessage,
   saleRecordedMessage,
@@ -28,37 +26,15 @@ function sale(partial: Partial<Sale> & Pick<Sale, 'id' | 'business_date' | 'tota
   };
 }
 
-describe('chooseSaleId (no duplicate sales)', () => {
-  const newId = () => 'fresh-id';
-
-  it('uses a new id when there is no uncertain attempt', () => {
-    expect(chooseSaleId(null, 'cart-a', newId)).toEqual({ kind: 'use', saleId: 'fresh-id' });
-  });
-
-  it('reuses the id of an uncertain attempt for the same cart (server ignores duplicates)', () => {
-    expect(chooseSaleId({ saleId: 'first-id', cartKey: 'cart-a' }, 'cart-a', newId)).toEqual({
-      kind: 'use',
-      saleId: 'first-id',
-    });
-  });
-
-  it('asks to check the previous attempt when the cart changed', () => {
-    expect(chooseSaleId({ saleId: 'first-id', cartKey: 'cart-a' }, 'cart-b', newId)).toEqual({
-      kind: 'checkPrevious',
-      previousId: 'first-id',
-    });
-  });
-});
-
 describe('saleErrorMessage', () => {
   it('explains network failures, with the no-duplicate promise when recording', () => {
     expect(saleErrorMessage(new TypeError('Failed to fetch'), 'record')).toBe(SALE_MESSAGES.networkRecord);
     expect(saleErrorMessage({ message: 'TypeError: Network request failed' }, 'load')).toBe(SALE_MESSAGES.network);
   });
 
-  it('shows the French message written by the database functions', () => {
+  it('shows the French message written by the database functions, with a French date', () => {
     expect(saleErrorMessage({ code: 'P0001', message: 'La journée du 2026-12-11 est déjà clôturée' }, 'record')).toBe(
-      'La journée du 2026-12-11 est déjà clôturée.',
+      'La journée du 11/12/2026 est déjà clôturée.',
     );
     expect(saleErrorMessage({ code: '22023', message: 'Quantité invalide (1 à 999)' }, 'record')).toBe(
       'Quantité invalide (1 à 999).',
@@ -77,9 +53,8 @@ describe('saleErrorMessage', () => {
 });
 
 describe('messages', () => {
-  it('formats success and previous-attempt messages', () => {
+  it('formats success messages', () => {
     expect(saleRecordedMessage({ sale_number: 12, total_millimes: 5250 })).toBe('Vente n° 12 enregistrée · 5.250 DT');
-    expect(previousSaleRecordedMessage({ sale_number: 3, total_millimes: 1500 })).toContain('vente n° 3, 1.500 DT');
     expect(itemCountLabel(1)).toBe('1 article');
     expect(itemCountLabel(3)).toBe('3 articles');
   });
