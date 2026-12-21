@@ -103,3 +103,44 @@ export type RecordSalePayload = {
     quantity: number;
   }[];
 };
+
+// ---- stock (Phase 14) ----------------------------------------------------------
+
+/** Quantities are integers in thousandths of the unit (1 piece = 1000, 0,250 kg = 250). */
+export type Milli = number;
+
+export type StockUnit = 'piece' | 'kg' | 'g' | 'l' | 'ml' | 'bottle' | 'packet' | 'box';
+
+/** Stock settings and current quantity. A product without a row is not tracked. */
+export type ProductStock = {
+  product_id: string;
+  tracking: boolean;
+  unit: StockUnit;
+  quantity_milli: Milli;
+  min_milli: Milli;
+  /** Stock used by one unit sold. */
+  per_sale_milli: Milli;
+  /** Purchase price of one stock unit, when known. */
+  purchase_price_millimes: Millimes | null;
+};
+
+export type StockMovementType = 'initial' | 'entry' | 'exit' | 'correction' | 'sale' | 'sale_cancel';
+
+/** One line of the stock journal (never changed or deleted). */
+export type StockMovement = {
+  id: string;
+  seq: number;
+  product_id: string;
+  product_name_snapshot: string;
+  type: StockMovementType;
+  unit: StockUnit;
+  /** Signed change: before + change = after. */
+  quantity_milli: Milli;
+  before_milli: Milli;
+  after_milli: Milli;
+  reason: string | null;
+  sale_id: string | null;
+  created_by: string;
+  occurred_at: string;
+  created_at: string;
+};

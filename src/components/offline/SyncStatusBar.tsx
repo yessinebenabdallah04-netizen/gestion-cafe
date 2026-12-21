@@ -1,10 +1,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Link } from 'expo-router';
+import { router } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui';
 import { useOffline } from '@/lib/offline/OfflineProvider';
-import { countLabel, SYNC_STATE_LABELS, type SyncState } from '@/lib/offline/status';
+import { countLabel, movementCountLabel, SYNC_STATE_LABELS, type SyncState } from '@/lib/offline/status';
 import { colors, radius, spacing } from '@/theme';
 
 const ICONS: Record<SyncState, keyof typeof Ionicons.glyphMap> = {
@@ -21,7 +21,7 @@ const ICONS: Record<SyncState, keyof typeof Ionicons.glyphMap> = {
  * screen. `onlyWhenNeeded` hides it when everything is online and synchronised.
  */
 export function SyncStatusBar({ onlyWhenNeeded = false }: { onlyWhenNeeded?: boolean }) {
-  const { state, summary, online, dbError } = useOffline();
+  const { state, summary, movementSummary, online, dbError } = useOffline();
   if (onlyWhenNeeded && state === 'synced' && !dbError) return null;
 
   const danger = state === 'attention' || state === 'error' || dbError !== null;
@@ -30,29 +30,30 @@ export function SyncStatusBar({ onlyWhenNeeded = false }: { onlyWhenNeeded?: boo
   if (state !== 'offline') parts.push(SYNC_STATE_LABELS[state]);
   if (summary.pending > 0) parts.push(countLabel(summary.pending, 'pending'));
   if (summary.rejected > 0) parts.push(countLabel(summary.rejected, 'rejected'));
+  if (movementSummary.pending > 0) parts.push(movementCountLabel(movementSummary.pending, 'pending'));
+  if (movementSummary.rejected > 0) parts.push(movementCountLabel(movementSummary.rejected, 'rejected'));
   if (dbError) parts.push('Stockage local indisponible');
   const label = parts.join(' · ');
   const color = danger ? colors.danger : good ? colors.primary : colors.textSecondary;
 
   return (
-    <Link href="/synchronisation" asChild>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${label}. Voir la synchronisation`}
-        style={({ pressed }) => [
-          styles.bar,
-          danger ? styles.danger : good ? styles.good : styles.neutral,
-          pressed && styles.pressed,
-        ]}>
-        <Ionicons name={ICONS[state]} size={18} color={color} />
-        <View style={styles.flex}>
-          <AppText variant="caption" style={[styles.text, { color }]}>
-            {label}
-          </AppText>
-        </View>
-        <Ionicons name="chevron-forward" size={16} color={color} />
-      </Pressable>
-    </Link>
+    <Pressable
+      accessibilityRole="button"
+      onPress={() => router.push('/synchronisation')}
+      accessibilityLabel={`${label}. Voir la synchronisation`}
+      style={({ pressed }) => [
+        styles.bar,
+        danger ? styles.danger : good ? styles.good : styles.neutral,
+        pressed && styles.pressed,
+      ]}>
+      <Ionicons name={ICONS[state]} size={18} color={color} />
+      <View style={styles.flex}>
+        <AppText variant="caption" style={[styles.text, { color }]}>
+          {label}
+        </AppText>
+      </View>
+      <Ionicons name="chevron-forward" size={16} color={color} />
+    </Pressable>
   );
 }
 

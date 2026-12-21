@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { StyleSheet, Switch, View } from 'react-native';
 
-import { AppText, Button, Chip, FormSheet, TextField } from '@/components/ui';
+import { StockBadge } from '@/components/stock/StockBadge';
+import { AppText, Button, Card, Chip, FormSheet, TextField } from '@/components/ui';
 import {
   priceInputFromMillimes,
   PRODUCT_NAME_MAX,
@@ -10,6 +11,8 @@ import {
   type ProductValues,
 } from '@/lib/catalog/validation';
 import { formatMillimes, parseDinarsToMillimes } from '@/lib/money';
+import { formatQuantity } from '@/lib/stock/quantity';
+import type { StockItem } from '@/lib/stock/stock';
 import { colors, spacing } from '@/theme';
 import type { Category, Product } from '@/types/models';
 
@@ -28,6 +31,9 @@ type ProductFormProps = {
   /** Resolves with a French error message, or null on success. */
   onSubmit: (values: ProductValues) => Promise<string | null>;
   onDelete: (product: Product) => Promise<string | null>;
+  /** Stock of the edited product, null when it is not tracked. */
+  stock: StockItem | null;
+  onManageStock: (product: Product) => void;
 };
 
 export function ProductForm({
@@ -39,6 +45,8 @@ export function ProductForm({
   onClose,
   onSubmit,
   onDelete,
+  stock,
+  onManageStock,
 }: ProductFormProps) {
   // The parent mounts a fresh form (new key) each time it opens, so the
   // initial values come straight from the props.
@@ -153,6 +161,27 @@ export function ProductForm({
           thumbColor={colors.surface}
         />
       </View>
+
+      <Card tone="muted">
+        <AppText variant="subheading">Stock</AppText>
+        {stock?.tracking ? (
+          <>
+            <AppText>
+              Stock disponible : {formatQuantity(stock.quantityMilli, stock.unit)} · minimum {formatQuantity(stock.minMilli, stock.unit)}
+            </AppText>
+            <StockBadge item={stock} />
+          </>
+        ) : (
+          <AppText variant="caption" color="textSecondary">
+            {product
+              ? 'Stock non suivi : ce produit se vend sans limite.'
+              : 'Le suivi du stock s’active après l’ajout du produit, en touchant ce produit dans la liste ou dans l’onglet Stock.'}
+          </AppText>
+        )}
+        {product ? (
+          <Button label="Gérer le stock" icon="cube-outline" variant="secondary" onPress={() => onManageStock(product)} fullWidth />
+        ) : null}
+      </Card>
 
       <FormError message={serverError} />
 

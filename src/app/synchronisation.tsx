@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { LocalSaleList } from '@/components/offline/LocalSaleList';
 import { LocalSaleSheet } from '@/components/offline/LocalSaleSheet';
+import { LocalMovementList } from '@/components/stock/MovementList';
 import { AppText, Button, Card, EmptyState, Notice, Screen } from '@/components/ui';
 import { formatDateTimeFr } from '@/lib/dates';
 import { useOffline } from '@/lib/offline/OfflineProvider';
@@ -17,17 +18,21 @@ export default function SynchronisationScreen() {
   const rejected = offline.localSales.filter((s) => s.status === 'rejected');
   const pending = offline.localSales.filter((s) => s.status === 'pending' || s.status === 'syncing');
   const synced = offline.localSales.filter((s) => s.status === 'synced');
+  const { movementSummary, localMovements } = offline;
+  const waiting = offline.summary.pending + movementSummary.pending;
   const danger = offline.state === 'attention' || offline.state === 'error';
   const clock = clockWarning(offline.clockOffsetMs);
 
   return (
-    <Screen title="Synchronisation" subtitle="Ventes enregistrées sur cet appareil">
+    <Screen title="Synchronisation" subtitle="Ventes et mouvements de stock de cet appareil">
       <Card tone="muted">
         <Row label="Connexion" value={offline.online ? 'En ligne' : 'Hors ligne'} />
         <Row label="État" value={SYNC_STATE_LABELS[offline.state]} danger={danger} />
-        <Row label="En attente" value={String(offline.summary.pending)} />
-        <Row label="Action requise" value={String(offline.summary.rejected)} danger={offline.summary.rejected > 0} />
-        <Row label="Synchronisées (24 h)" value={String(offline.summary.syncedRecently)} />
+        <Row label="Ventes en attente" value={String(offline.summary.pending)} />
+        <Row label="Ventes à vérifier" value={String(offline.summary.rejected)} danger={offline.summary.rejected > 0} />
+        <Row label="Ventes synchronisées (24 h)" value={String(offline.summary.syncedRecently)} />
+        <Row label="Mouvements de stock en attente" value={String(movementSummary.pending)} />
+        <Row label="Mouvements de stock à vérifier" value={String(movementSummary.rejected)} danger={movementSummary.rejected > 0} />
         <Row
           label="Dernière synchronisation réussie"
           value={offline.lastSyncAt ? formatDateTimeFr(new Date(offline.lastSyncAt)) : 'Jamais sur cet appareil'}
@@ -37,10 +42,10 @@ export default function SynchronisationScreen() {
       <Notice tone="danger" message={offline.dbError} />
       <Notice
         tone={offline.lastFailure?.kind === 'auth' ? 'danger' : 'info'}
-        message={offline.summary.pending > 0 ? (offline.lastFailure?.message ?? null) : null}
+        message={waiting > 0 ? (offline.lastFailure?.message ?? null) : null}
       />
       <Notice tone="info" message={clock} />
-      {!offline.online && offline.summary.pending > 0 ? (
+      {!offline.online && waiting > 0 ? (
         <Notice tone="info" message="Hors ligne : l’envoi reprendra automatiquement dès le retour de la connexion." />
       ) : null}
 
@@ -53,13 +58,13 @@ export default function SynchronisationScreen() {
         fullWidth
       />
       <AppText variant="caption" color="textSecondary">
-        Chaque vente est d’abord enregistrée sur cet appareil, puis envoyée au serveur avec le même identifiant : un
-        nouvel essai ne peut jamais la créer deux fois. Les ventes en attente ne sont pas comptées dans le chiffre
+        Chaque vente ou mouvement de stock est d’abord enregistré sur cet appareil, puis envoyé au serveur dans l’ordre,
+        avec le même identifiant : un nouvel essai ne peut jamais le créer deux fois. Les ventes en attente ne sont pas comptées dans le chiffre
         d’affaires tant que le serveur ne les a pas confirmées.
       </AppText>
 
       {rejected.length > 0 ? (
-        <Section title="Action requise" note="Refusées par le serveur (journée clôturée, données invalides…). Elles restent ici, telles qu’elles ont été enregistrées, et ne sont pas comptées.">
+        <Section title="Action requise" note="Refusées par le serveur (journée clôturée, stock insuffisant, données invalides…). Elles restent ici, telles qu’elles ont été enregistrées, et ne sont pas comptées.">
           <LocalSaleList sales={rejected} onOpen={setSelected} />
         </Section>
       ) : null}
@@ -73,7 +78,12 @@ export default function SynchronisationScreen() {
           <LocalSaleList sales={synced} onOpen={setSelected} />
         </Section>
       ) : null}
-      {offline.localSales.length === 0 && offline.ready ? (
+      {localMovements.length > 0 ? (
+        <Section title="Mouvements de stock" note="Un mouvement refusé n’a pas changé le stock du serveur.">
+          <LocalMovementList movements={localMovements} onDismiss={(id) => void offline.dismissMovement(id)} />
+        </Section>
+      ) : null}
+      {offline.localSales.length === 0 && localMovements.length === 0 && offline.ready ? (
         <EmptyState
           icon="cloud-done-outline"
           title="Rien à synchroniser"

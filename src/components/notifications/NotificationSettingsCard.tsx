@@ -56,7 +56,7 @@ export function NotificationSettingsCard() {
       {!on ? (
         <AppText color="textSecondary">
           Recevez un message quand des ventes enregistrées hors ligne ont été synchronisées, quand une vente demande votre
-          attention, et un rappel pour la clôture du jour. Rien n’est envoyé à l’extérieur : les rappels sont préparés sur
+          attention, quand un stock devient faible, et un rappel pour la clôture du jour. Rien n’est envoyé à l’extérieur : les rappels sont préparés sur
           ce téléphone. L’autorisation du téléphone vous sera demandée une seule fois.
         </AppText>
       ) : null}
@@ -83,6 +83,13 @@ export function NotificationSettingsCard() {
             value={prefs.sync}
             disabled={disabled}
             onChange={(v) => void change({ sync: v })}
+          />
+          <Row
+            label="Alertes de stock"
+            hint="Un message quand un produit suivi passe en stock faible ou en rupture"
+            value={prefs.stock}
+            disabled={disabled}
+            onChange={(v) => void change({ stock: v })}
           />
           <Row
             label="Rappels de ventes en attente"

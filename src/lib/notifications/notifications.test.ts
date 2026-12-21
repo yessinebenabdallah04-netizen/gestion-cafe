@@ -1,4 +1,5 @@
 import type { LocalSale } from '@/lib/offline/store';
+import type { StockItem } from '@/lib/stock/stock';
 
 import { createNotificationController, type KeyValue } from './controller';
 import type { NotificationPlatform, PermissionState } from './platform';
@@ -88,11 +89,11 @@ const at = (iso: string) => () => new Date(iso);
 
 describe('preferences', () => {
   it('defaults: everything prepared but the master switch off until the owner turns it on', () => {
-    expect(parsePrefs(null)).toEqual({ enabled: false, sync: true, pendingReminder: true, closingReminder: true, closingMinutes: 1320 });
+    expect(parsePrefs(null)).toEqual({ enabled: false, sync: true, stock: true, pendingReminder: true, closingReminder: true, closingMinutes: 1320 });
   });
   it('restores stored values after a restart and ignores invalid ones', () => {
-    const stored = JSON.stringify({ enabled: true, sync: false, pendingReminder: false, closingReminder: true, closingMinutes: 1290 });
-    expect(parsePrefs(stored)).toEqual({ enabled: true, sync: false, pendingReminder: false, closingReminder: true, closingMinutes: 1290 });
+    const stored = JSON.stringify({ enabled: true, sync: false, stock: false, pendingReminder: false, closingReminder: true, closingMinutes: 1290 });
+    expect(parsePrefs(stored)).toEqual({ enabled: true, sync: false, stock: false, pendingReminder: false, closingReminder: true, closingMinutes: 1290 });
     expect(parsePrefs('{"enabled":"yes","closingMinutes":5000}')).toEqual(DEFAULT_PREFS);
     expect(parsePrefs('not json')).toEqual(DEFAULT_PREFS);
     expect(prefsKey(OWNER)).toBe(`notif_prefs:${OWNER}`);
@@ -381,5 +382,59 @@ describe('notifications arriving while the app is open (offline included)', () =
     await c.refreshClosing({ prefs: ON, closedDates: new Set() });
     await c.refreshPending({ ownerId: OWNER, sales: [sale({ status: 'pending', createdAt: '2026-12-12T09:30:00.000Z' })], prefs: ON, syncing: false });
     expect(f.scheduled.size).toBe(8);
+  });
+});
+
+describe('stock alerts (Phase 14)', () => {
+  const product = (productId: string, quantity: number): StockItem => ({
+    productId,
+    name: 'Eau minérale',
+    active: true,
+    tracking: true,
+    unit: 'bottle',
+    quantityMilli: quantity * 1000,
+    serverMilli: quantity * 1000,
+    minMilli: 3000,
+    perSaleMilli: 1000,
+    purchasePriceMillimes: null,
+  });
+
+  it('announces each new condition once, also after a restart', async () => {
+    const p = fakePlatform();
+    const kv = memoryKv();
+    const controller = createNotificationController({ platform: p.platform, kv });
+    const see = (...items: StockItem[]) => controller.onStock({ ownerId: OWNER, items, prefs: ON });
+
+    await see(product('a', 10), product('b', 10));
+    expect(p.shown).toEqual([]);
+    await see(product('a', 3), product('b', 10));
+    expect(p.shown).toHaveLength(1);
+    expect(p.shown[0]).toMatchObject({ title: 'Stock faible', data: { kind: 'stock' } });
+    expect(p.shown[0].body).not.toContain('Eau'); // no product name on the lock screen
+    await see(product('a', 2), product('b', 10)); // still low
+    const restarted = createNotificationController({ platform: p.platform, kv });
+    await restarted.onStock({ ownerId: OWNER, items: [product('a', 2), product('b', 10)], prefs: ON });
+    expect(p.shown).toHaveLength(1);
+
+    await see(product('a', 0), product('b', 1));
+    expect(p.shown[1]).toMatchObject({
+      title: 'Rupture de stock',
+      body: '1 produit en rupture de stock et 1 produit en stock faible. Consultez la gestion du stock.',
+    });
+    await see(product('a', 20), product('b', 20));
+    await see(product('a', 3), product('b', 20)); // restocked, then low again: a new alert
+    expect(p.shown).toHaveLength(3);
+  });
+
+  it('stays silent when turned off, without replaying later', async () => {
+    const p = fakePlatform();
+    const controller = createNotificationController({ platform: p.platform, kv: memoryKv() });
+    await controller.onStock({ ownerId: OWNER, items: [product('a', 0)], prefs: { ...ON, stock: false } });
+    await controller.onStock({ ownerId: OWNER, items: [product('a', 0)], prefs: ON });
+    expect(p.shown).toEqual([]);
+  });
+
+  it('opens the Stock screen when tapped', () => {
+    expect(routeForData({ kind: 'stock' })).toBe('/stock');
   });
 });

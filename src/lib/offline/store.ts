@@ -6,9 +6,12 @@
 import { toBusinessDate } from '@/lib/dates';
 import { lineTotal, sumMillimes, type Millimes } from '@/lib/money';
 import { MAX_LINES, MAX_QUANTITY, type SalePayload } from '@/lib/sales/cart';
+import { shortageMessage } from '@/lib/stock/stock';
 import type { Category, Product } from '@/types/models';
 
+import { STOCK_INSUFFICIENT } from './classify';
 import type { SqlDb, SqlTx } from './sqlDb';
+import { loadStock, nextOrder, nextSeq } from './stockStore';
 
 export const MAX_PRICE_MILLIMES = 10_000_000;
 
@@ -159,6 +162,8 @@ export type LocalSale = {
 };
 
 export class LocalSaleError extends Error {}
+/** The stock known on this device does not cover the sale: nothing was saved (Phase 14). */
+export class StockShortageError extends LocalSaleError {}
 
 /** Same limits as the cart (Phase 6) and record_sale; checked again before writing. */
 export function checkPayload(payload: SalePayload): string | null {
@@ -187,9 +192,17 @@ export function checkPayload(payload: SalePayload): string | null {
   return null;
 }
 
+/** Refuses lines that need more than the known stock (last server copy minus what already waits here). */
+async function checkStock(tx: SqlTx, ownerId: string, lines: readonly { productId: string; quantity: number }[]) {
+  const stock = await loadStock(tx, ownerId);
+  const shortage = stock && shortageMessage(lines, stock.items);
+  if (shortage) throw new StockShortageError(shortage);
+}
+
 /**
  * Saves a confirmed sale on the device and puts it in the queue, in one
  * transaction: the sale and all its lines are written, or nothing is.
+ * Tracked products must have enough stock on this device (Phase 14).
  */
 export async function enqueueSale(
   db: SqlDb,
@@ -211,7 +224,8 @@ export async function enqueueSale(
   await db.transaction(async (tx) => {
     const existing = await tx.first<{ id: string }>('SELECT id FROM local_sales WHERE id = ?', [payload.id]);
     if (existing) throw new LocalSaleError('Cette vente est déjà enregistrée sur cet appareil.');
-    const seq = (await tx.first<{ n: number }>('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM local_sales'))?.n ?? 1;
+    await checkStock(tx, ownerId, lines.map((l) => ({ productId: l.product_id, quantity: l.quantity })));
+    const seq = await nextSeq(tx);
     await tx.run(
       `INSERT INTO local_sales (id, owner_id, device_id, seq, sold_at, business_date, total_millimes, item_count, status, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
@@ -364,9 +378,11 @@ export async function queueCounts(db: SqlDb, ownerId: string): Promise<QueueCoun
   return counts;
 }
 
-/** A sale left "syncing" by a crash or an app restart: its outcome is unknown, so it is sent again (same id). */
+/** A sale or movement left "syncing" by a crash or an app restart: its outcome is unknown, so it is sent again (same id). */
 export async function resetInterrupted(db: SqlDb): Promise<number> {
-  return (await db.run("UPDATE local_sales SET status = 'pending' WHERE status = 'syncing'")).changes;
+  const sales = await db.run("UPDATE local_sales SET status = 'pending' WHERE status = 'syncing'");
+  const movements = await db.run("UPDATE local_stock_movements SET status = 'pending' WHERE status = 'syncing'");
+  return sales.changes + movements.changes;
 }
 
 export async function markSyncing(db: SqlDb, id: string, now: Date): Promise<void> {
@@ -382,12 +398,14 @@ export async function markSynced(
   server: { sale_number: number; business_date: string; total_millimes: number },
   now: Date,
 ): Promise<void> {
-  await db.run(
-    `UPDATE local_sales SET status = 'synced', synced_at = ?, next_attempt_at = NULL, last_error_code = NULL,
-       last_error_message = NULL, server_sale_number = ?, server_business_date = ?, server_total_millimes = ?
-     WHERE id = ?`,
-    [now.toISOString(), server.sale_number, server.business_date, server.total_millimes, id],
-  );
+  await db.transaction(async (tx) => {
+    await tx.run(
+      `UPDATE local_sales SET status = 'synced', synced_at = ?, synced_order = ?, next_attempt_at = NULL, last_error_code = NULL,
+         last_error_message = NULL, server_sale_number = ?, server_business_date = ?, server_total_millimes = ?
+       WHERE id = ?`,
+      [now.toISOString(), await nextOrder(tx), server.sale_number, server.business_date, server.total_millimes, id],
+    );
+  });
 }
 
 export async function markRetry(
@@ -410,8 +428,31 @@ export async function markRejected(db: SqlDb, id: string, error: { code: string;
   );
 }
 
-/** Removes synchronised sales older than `before` (they are on the server). Pending and rejected sales are never removed. */
+/**
+ * Puts a sale refused for lack of stock back in the queue, with the same id,
+ * after the owner corrected the stock. It goes last: the stock entry that
+ * makes it possible is sent before it. Other refusals (closed day, invalid
+ * data) are never sent again.
+ */
+export async function requeueSale(db: SqlDb, ownerId: string, id: string): Promise<void> {
+  const sale = await getLocalSale(db, id);
+  if (!sale || sale.ownerId !== ownerId || sale.status !== 'rejected' || sale.lastErrorCode !== STOCK_INSUFFICIENT) {
+    throw new LocalSaleError('Cette vente ne peut pas être renvoyée.');
+  }
+  await db.transaction(async (tx) => {
+    await checkStock(tx, ownerId, sale.items);
+    await tx.run(
+      `UPDATE local_sales SET status = 'pending', seq = ?, attempts = 0, next_attempt_at = NULL, last_error_code = NULL, last_error_message = NULL
+       WHERE id = ? AND status = 'rejected'`,
+      [await nextSeq(tx), id],
+    );
+  });
+}
+
+/** Removes synchronised sales and movements older than `before` (they are on the server). Pending and rejected ones are never removed. */
 export async function pruneSynced(db: SqlDb, before: Date): Promise<number> {
-  return (await db.run("DELETE FROM local_sales WHERE status = 'synced' AND synced_at < ?", [before.toISOString()]))
-    .changes;
+  const at = [before.toISOString()];
+  const sales = await db.run("DELETE FROM local_sales WHERE status = 'synced' AND synced_at < ?", at);
+  const movements = await db.run("DELETE FROM local_stock_movements WHERE status = 'synced' AND synced_at < ?", at);
+  return sales.changes + movements.changes;
 }

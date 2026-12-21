@@ -4,14 +4,14 @@
 > Every development session must start by reading it completely and end by updating it.
 > It must always describe the **real, verified** state of the codebase, not the planned one.
 
-**Last updated:** 2026-12-12 · **Source of truth:** the local folder `C:\Users\MSI\Desktop\gestion-cafe` on the owner's PC, backed up to GitHub `main` · **Current phase:** Phase 13 done (branding, secure session storage, Android release preparation). **Not yet production-ready:** physical-device tests are still missing · **Next task:** owner's approval, then the owner builds the preview APK and tests it on an Android phone (see [J. Next Steps](#j-next-steps))
+**Last updated:** 2026-12-21 · **Source of truth:** GitHub `main`, and the local folder `C:\Users\MSI\Desktop\gestion-cafe` on the owner's PC (pull before working) · **Current phase:** Phase 14 done (inventory management), in the working branch `claude/project-thread-l133c1`. **Not yet production-ready:** physical-device tests are still missing · **Next task:** owner's review, then apply the migration `20261221120000_stock_management.sql` to the live project (see [J. Next Steps](#j-next-steps))
 
 ---
 
 ## Developer guide (start here)
 
 ### What CaféManager is
-A French mobile app (Android, iOS, plus a web build used for testing) for **one café owner**: record sales at the counter, even without Internet, follow revenue and best sellers, close each business day and share the day's PDF report. Currency **TND, shown as "5.250 DT"** (amounts stored as integer millimes), business time zone **Africa/Tunis**, interface in French. Backend: Supabase (PostgreSQL, Auth, Row Level Security).
+A French mobile app (Android, iOS, plus a web build used for testing) for **one café owner**: record sales at the counter, even without Internet, keep track of the stock, follow revenue and best sellers, close each business day and share the day's PDF report. Currency **TND, shown as "5.250 DT"** (amounts stored as integer millimes), business time zone **Africa/Tunis**, interface in French. Backend: Supabase (PostgreSQL, Auth, Row Level Security).
 
 ### Features
 | Area | What it does |
@@ -21,15 +21,16 @@ A French mobile app (Android, iOS, plus a web build used for testing) for **one 
 | Vente | Product grid → sale sheet → confirmation. Every sale is saved on the device first, then sent to the server (works offline). |
 | Accueil / Stats | Today vs yesterday; day, week, month or custom period with comparisons, charts, product and category figures. Gross revenue only, always labelled "ce n'est pas le bénéfice". |
 | Historique | Sales by day, details, cancellation with reason (not on a closed day), filters (period, status, product, sale number) with a summary. |
-| Clôture | Review the day's figures, confirm once; the closing is stored as a frozen snapshot with an integrity fingerprint; history of closings; French A4 PDF to share or save. |
-| Synchronisation | Connection state, sales waiting to be sent, sales refused by the server ("Action requise", kept unchanged), manual "Synchroniser maintenant". |
-| Notifications | Optional local notifications (sync result, Action requise, pending reminder, daily closing reminder at a chosen Tunis time). Off until the owner turns them on. |
+| Clôture | Review the day's figures, confirm once; the closing is stored as a frozen snapshot with an integrity fingerprint; history of closings; French A4 PDF to share or save. Warns before closing when sales of that day are still on the device (waiting or refused), because they can no longer be added afterwards. |
+| Stock | Optional, per product: quantity, unit, minimum, purchase price; entries, reductions and corrections; automatic deduction by sales and restoration by cancellations; low-stock and out-of-stock alerts; estimated value; consumption; full movement history. Products without tracking are sold exactly as before. |
+| Synchronisation | Connection state, sales and stock movements waiting to be sent, operations refused by the server ("Action requise", kept unchanged), manual "Synchroniser maintenant". |
+| Notifications | Optional local notifications (sync result, Action requise, pending reminder, daily closing reminder at a chosen Tunis time, stock alerts). Off until the owner turns them on. |
 
 ### Technology stack
 Expo SDK 58 (managed workflow, Continuous Native Generation: no `android/` or `ios/` folders in git), React Native 0.88, React 19.3, TypeScript 6 (strict), Expo Router, Supabase JS v2, expo-sqlite (offline queue and session storage), expo-network, expo-crypto, expo-print / expo-sharing / expo-file-system (PDF), expo-notifications. Tests: Jest (jest-expo) for the app, PGlite (PostgreSQL in WebAssembly) for the SQL. Full list in section C.
 
 ### Architecture in one paragraph
-Screens live in `src/app/` (Expo Router; tabs in `src/app/(tabs)/`), reusable UI in `src/components/`, all business logic in `src/lib/` (pure, unit-tested modules plus thin `api.ts` files that call Supabase). The database is the authority: clients can only **read** sales, sale lines and closings; every write goes through SQL functions (`record_sale`, `cancel_sale`, `close_day`) that recompute totals, check the owner, the limits and closed days. RLS limits every table to `owner_id = auth.uid()`. Offline, sales wait in a local SQLite queue and are resent with the same UUID until the server answers (the server ignores a UUID it already has). Details: section C and [docs/architecture.md](docs/architecture.md).
+Screens live in `src/app/` (Expo Router; tabs in `src/app/(tabs)/`), reusable UI in `src/components/`, all business logic in `src/lib/` (pure, unit-tested modules plus thin `api.ts` files that call Supabase). The database is the authority: clients can only **read** sales, sale lines, closings and stock; every write goes through SQL functions (`record_sale`, `cancel_sale`, `close_day`, `configure_stock`, `record_stock_movement`) that recompute totals, check the owner, the limits and closed days. RLS limits every table to `owner_id = auth.uid()`. Offline, sales and stock movements wait in one local SQLite queue and are resent with the same UUID until the server answers (the server ignores a UUID it already has). Details: section C and [docs/architecture.md](docs/architecture.md).
 
 ### Install and run (development)
 Requirements: Node.js 20+ (tested with Node 24), npm, the **Expo Go** app on an Android or iOS phone, and a Supabase project (see below).
@@ -64,8 +65,9 @@ The schema is in `supabase/migrations/` and must be applied **once, in file-name
 5. `20261211160000_stats_report.sql` — statistics in one request
 6. `20261211170000_daily_closing.sql` — closing snapshot, fingerprint, closed-day guards
 7. `20261211180000_sales_history.sql` — history filters (read-only)
+8. `20261221120000_stock_management.sql` — stock settings, movement journal, stock check in `record_sale`, restoration in `cancel_sale` (Phase 14)
 
-New project: follow "How to set up Supabase" in section C (create the project, run the 7 files in the SQL Editor, turn off public sign-ups, create the owner user **after** the migrations). The live project already has all 7 applied (2026-12-11).
+New project: follow "How to set up Supabase" in section C (create the project, run the 8 files in the SQL Editor, turn off public sign-ups, create the owner user **after** the migrations). The live project has files 1 to 7 (2026-12-11). **File 8 is not applied to the live project yet**: until it is, sales and every other feature work as before and Stock says that the migration is missing.
 
 Deploying a future migration safely:
 1. Add a new file `supabase/migrations/<YYYYMMDDHHMMSS>_<name>.sql`; never edit a file that is already applied.
@@ -98,7 +100,7 @@ The official logo is the owner's CaféManager tile: a white line-drawn cup and s
 | Mint (steam) | `#1AE691` | steam lines |
 | White | `#FFFFFF` | cup and saucer |
 
-The app's interface keeps its own palette (`#2E7D32` etc., section A); the brand green is used only for the icon, splash and notification colour.
+The app's interface keeps its own palette (`#2E7D32` etc., section A). Since Phase 14 the brand green and mint are also used in the Stock section (summary card and "Disponible" badge); the other screens and shared buttons are unchanged.
 
 | File | Size | Content |
 |---|---|---|
@@ -196,7 +198,7 @@ npx eas-cli@latest build --platform ios --profile production       # needs an Ap
 | Item | Value |
 |---|---|
 | **Name** | CaféManager |
-| **Objective** | A simple, fast and reliable mobile app that lets a café owner record every sale, follow revenue in real time and analyse each product's performance, without managing physical stock. |
+| **Objective** | A simple, fast and reliable mobile app that lets a café owner record every sale, follow revenue in real time and analyse each product's performance. Since Phase 14 it can also track the stock of the products the owner chooses. |
 | **Description** | Sales management app for **one café**. The owner records sold products manually, product by product, using large product buttons. The app computes quantities, revenue, percentages and rankings automatically, keeps a history, and produces daily closing reports exportable as PDF. |
 | **Target users** | A single café owner (one account, one café). No multi-user / multi-account management in the MVP. |
 | **Platforms** | Android and iOS, from a single codebase. |
@@ -232,7 +234,7 @@ The café owner **manually registers every product sold**. From those records th
 
 **Revenue = gross revenue (chiffre d'affaires brut), not net profit.** Profit would need purchase costs and expenses, which are out of scope.
 
-**Inventory / stock management is NOT part of the MVP** (no remaining quantities, no stock alerts).
+**Inventory was not part of the MVP** (Phases 1–13). The owner asked for it in Phase 14; it is optional per product (see "Inventory management" in section C).
 
 ### Functional scope (from the spec)
 
@@ -278,7 +280,7 @@ The full architecture, folder tree, decisions, data model, sync strategy, test p
 
 ### Frontend (implemented: Phases 1–2, 4–10)
 - Expo SDK 58 (managed workflow, React Native 0.88, React 19.3), TypeScript strict, `@/` alias to `src/`.
-- Expo Router: root stack (`src/app/_layout.tsx`) with bottom tabs Accueil, Vente, Stats, Historique, Paramètres, plus stack screens Produits, Clôture, Historique des clôtures (`clotures/index`) and one closing (`clotures/[date]`).
+- Expo Router: root stack (`src/app/_layout.tsx`) with bottom tabs Accueil, Vente, Stats, Historique, Stock, Paramètres, plus Historique des mouvements (`mouvements`), stack screens Produits, Clôture, Historique des clôtures (`clotures/index`) and one closing (`clotures/[date]`).
 - Design system in `src/theme` (palette, spacing, typography) and `src/components/ui` (AppText, Button, Card, Screen, StatCard, Empty/Loading/Error states). Styling with `StyleSheet` and theme tokens, **not NativeWind** (see section I).
 - Business helpers in `src/lib`: `money.ts` (integer millimes) and `dates.ts` (Africa/Tunis business dates).
 - Catalog (Phase 5) in `src/lib/catalog`: `validation.ts` (pure form validation, price in DT parsed to integer millimes, accent/case-insensitive duplicate check, filtering/sorting, French error messages for database codes), `api.ts` (Supabase calls; never sends `owner_id`, the database fills it from the session), `useCatalog.ts` (load, retry, run an operation and update the list). Screen `src/app/produits.tsx` with forms in `src/components/catalog`; new UI components `TextField`, `Chip`, `FormSheet`.
@@ -316,7 +318,7 @@ The full architecture, folder tree, decisions, data model, sync strategy, test p
 
 ### How to set up Supabase (owner, for a new project)
 1. Create a project on supabase.com (region close to Tunisia, e.g. Frankfurt or Paris).
-2. Open *SQL Editor → New query*, paste `supabase/migrations/20261211120000_initial_schema.sql`, *Run*; then the same with each following file of `supabase/migrations/` (7 files, see the Developer guide). Run each **once, in file-name order**. Never run the files in `supabase/tests/` on the real project.
+2. Open *SQL Editor → New query*, paste `supabase/migrations/20261211120000_initial_schema.sql`, *Run*; then the same with each following file of `supabase/migrations/` (8 files, see the Developer guide). Run each **once, in file-name order**. Never run the files in `supabase/tests/` on the real project.
 3. *Authentication → Sign In / Providers*: turn off "Allow new users to sign up" (single owner).
 4. Copy `.env.example` to `.env` and fill `EXPO_PUBLIC_SUPABASE_URL` (*Project Settings → Data API*) and `EXPO_PUBLIC_SUPABASE_ANON_KEY` (*Project Settings → API Keys*: publishable key, or legacy anon key). Never the secret / service_role key. Restart with `npx expo start -c`.
 5. *Authentication → Users → Add user → Create new user*: the owner's email and password, "Auto Confirm User" ticked. Create it **after** step 2 so the profile and 6 default categories are created automatically.
@@ -384,6 +386,41 @@ The full architecture, folder tree, decisions, data model, sync strategy, test p
 
 **How to test notifications.** On an Android phone with Expo Go (`npx expo start`, scan the QR code): Paramètres → turn on "Notifications globales" (the system asks once) → set the closing reminder 15 min ahead → put the app in the background and wait. Offline sales: airplane mode, sell, come back online after more than 2 min → "Synchronisation terminée". Tap each notification to check the screen it opens. Automated: `npx jest src/lib/notifications`.
 
+### Inventory management (Phase 14)
+**Architecture.** The server's stock is the authority. The app reads it and asks for changes; only SQL functions write it, in the same transaction as the sale when there is one. No new dependency.
+- Rules (pure, tested) in `src/lib/stock/`: `quantity.ts` (units, exact parsing and display), `stock.ts` (status, summary, shortages, waiting operations, alerts), `validation.ts` (forms), `messages.ts` (French texts), `api.ts` (Supabase calls).
+- Device side in `src/lib/offline/`: `stockStore.ts` (stock copy and local movements); `store.ts`, `sync.ts`, `classify.ts`, `status.ts` and `OfflineProvider.tsx` handle sales and movements in one queue.
+- Screens: Stock tab `src/app/(tabs)/stock.tsx` (*Gestion du stock*) and `src/app/mouvements.tsx` (*Historique des mouvements*); components in `src/components/stock/`. Stock also appears in Produits (list and product), Vente (tiles, cart), Accueil and Clôture (alert card), Synchronisation, and as a badge on the tab.
+
+**Database** (migration `20261221120000_stock_management.sql`; no existing table or row is changed).
+- `product_stock`: one row per product the owner has activated: `tracking`, `unit`, `quantity_milli`, `min_milli`, `per_sale_milli`, `purchase_price_millimes` (optional). **Existing products get no row and no invented quantity**: they stay untracked until the owner activates tracking and types the quantity counted (0 is accepted).
+- `stock_movements`: product, signed change, stock after, unit, type (`initial`, `entry`, `exit`, `correction`, `sale`, `sale_cancel`), time, reason, owner, related sale, device. A trigger refuses any update or delete (an administrator can allow a delete with `cafemanager.allow_stock_delete = 'on'` in the transaction). A unique index allows one deduction and one restoration per sale and product. A product with movements cannot be deleted (deactivate it).
+- Functions: `configure_stock` (activate, settings, stop), `record_stock_movement` (entry, reduction, correction), `stock_consumption` (quantities used by validated sales), and new versions of `record_sale` and `cancel_sale` with the same signatures. RLS: each owner reads only their own rows; nobody writes the tables directly; `anon` has no access.
+
+**Calculation rules.**
+- Quantities are integers in **thousandths of the unit** (0,250 kg = 250), like money in millimes: no rounding drift. Piece, bottle, packet and box accept whole numbers only; kg, g, L and mL accept 3 decimals.
+- A sale deducts *quantity sold × "quantité déduite par vente"* (1 by default; for example 0,007 kg of coffee per express). Each sold product has its own stock: there are no recipes sharing an ingredient between products.
+- Status: *Rupture de stock* at 0 (or not enough left for one sale), *Stock faible* at or below the minimum, otherwise *Disponible*. Stock never goes below 0.
+- Cancelling a sale gives back what **that sale** deducted, read from its own movements, even if the settings changed since. A sale made before tracking gives back nothing. If the unit changed since the sale, even if it was changed back, the stock was counted again in between: nothing is added and the movement says to check the stock. If tracking is stopped, the quantity is given back, and resuming asks for a new count anyway.
+- Estimated value = stock × purchase price for products that have one. It is labelled as an estimate, neither revenue nor profit.
+- Changing the unit, or resuming a stopped tracking, needs a new count.
+
+**Atomicity and duplicates.** `record_sale` takes the per-owner lock, returns the existing sale for a known id, checks every tracked product, then writes the sale, its lines, the deductions and the movements in one transaction: all or nothing. Movements also carry an id made on the device, and a known id returns the recorded movement.
+
+**Offline.**
+- Entries, reductions and corrections work offline. Activation, settings and cancellations need a connection.
+- Sales and movements share one order (`seq`) and are sent in the order they were made. The local database went to version 3 (version 2: `cached_stock`, `stock_cache_info`, `local_stock_movements`; version 3: order columns); waiting sales and movements are kept by the upgrade.
+- Stock shown = last server copy + this device's operations that the copy does not include. Nothing is written into the copy.
+- **What came first is decided by a counter, never by the phone's clock** (`nextOrder` in `stockStore.ts`): each stock download and each confirmation by the server takes the next number. A copy is ignored if a later one is stored, or if an operation was confirmed while it was downloading (another download follows).
+- **A sale never waits for the stock download.** It is confirmed as soon as the server has answered for the sale itself; the new stock copy arrives afterwards. Stock requests give up after 10 s (`STOCK_TIMEOUT_MS`), and the previous copy stays in use. Confirming the same cart twice records one sale.
+- **Policy for offline sales:** a tracked product can be sold up to the stock known on the device, waiting operations included. The server checks again. If another device used the stock meanwhile, the sale is refused as a whole, kept on the device as *Action requise* and not counted; after adding or correcting stock, the owner taps **Renvoyer la vente** (same id, date and amount).
+- **A correction never overwrites newer stock:** it carries the stock seen when counting, and the server refuses it if its own stock differs. The owner counts again.
+- Refused movements change nothing on the server and stay visible until the owner taps "J'ai vérifié, ne plus afficher".
+
+**Alerts.** Card on Accueil and Clôture, badge on the Stock tab, list "Produits à surveiller", and one local notification when a product *enters* low stock or runs out (switch "Alertes de stock" in Paramètres). The announced conditions are remembered on the device, so an unchanged condition is not announced again, also after a restart. Notifications are computed while the app runs, like the others (Phase 11).
+
+**How to test.** `npx jest src/lib/stock src/lib/offline src/lib/notifications` and `npm run test:db` (`stock_test.sql`).
+
 ### Main dependencies (installed)
 `expo ~58.1.3`, `expo-router ~58.1.0`, `react-native 0.88.2`, `react 19.3.0`, `@expo/vector-icons ^15.0.2`, `react-native-safe-area-context`, `react-native-screens`, `react-native-gesture-handler`, `react-native-reanimated`, `expo-crypto ~58.0.9` (device-generated sale UUIDs, Phase 6), `expo-print ~58.0.9`, `expo-sharing ~58.0.24` (config plugin added to `app.json`) and `expo-file-system ~58.0.17` (closing PDF, Phase 8), `expo-sqlite ~58.0.19` (local database, also used by the Supabase session storage) `expo-network ~58.0.6` (connection state, Phase 10) and `expo-notifications ~58.1.11` (local notifications, config plugin in `app.json`, Phase 11). Dev: `typescript ~6.0.3`, `jest ^30`, `jest-expo ~58.0.16`, `eslint ^9`, `eslint-config-expo ~58.0.4`.
 
@@ -391,7 +428,7 @@ The full architecture, folder tree, decisions, data model, sync strategy, test p
 
 ## D. Project Structure
 
-**Current real structure (2026-12-12, Phase 10):**
+**Current real structure (2026-12-21, Phase 14):**
 
 ```
 gestion-cafe/
@@ -410,15 +447,16 @@ gestion-cafe/
 ├── scripts/test-db.sh      Same on a real local PostgreSQL: npm run test:db:pg
 ├── supabase/
 │   ├── migrations/         SQL schema, RLS and functions
-│   └── tests/              Local auth stub (mimics Supabase default grants), schema_test.sql, auth_test.sql, catalog_test.sql, sales_test.sql, stats_test.sql, closing_test.sql, history_test.sql, offline_sync_test.sql
+│   └── tests/              Local auth stub (mimics Supabase default grants), schema_test.sql, auth_test.sql, catalog_test.sql, sales_test.sql, stats_test.sql, closing_test.sql, history_test.sql, offline_sync_test.sql, stock_test.sql
 └── src/
     ├── app/                Expo Router screens
     │   ├── _layout.tsx     Root stack, AuthProvider, protected routes
     │   ├── login.tsx       Owner login
-    │   ├── (tabs)/         _layout, index (Accueil, Phase 7), vente (Phase 6), statistiques (Phase 7), historique (Phases 6, 9), parametres
+    │   ├── (tabs)/         _layout, index (Accueil, Phase 7), vente (Phase 6), statistiques (Phase 7), historique (Phases 6, 9), stock (Phase 14), parametres
     │   ├── produits.tsx    Products and categories (Phase 5)
     │   ├── cloture.tsx     Daily closing (Phase 8)
     │   ├── clotures/       index (closing history), [date] (one closing) (Phase 8)
+    │   ├── mouvements.tsx  Stock movement history (Phase 14)
     │   └── synchronisation.tsx  Sync status, queue, "Synchroniser maintenant" (Phase 10)
     ├── components/ui/      Design-system components (+ TextField, Chip, FormSheet, Notice)
     ├── components/catalog/ ProductForm, CategoryForm, DeleteButton, FormError
@@ -426,14 +464,16 @@ gestion-cafe/
     ├── components/stats/   BarChart, KpiGrid, ChangeBadge, PeriodSelector, RangeSheet, ProductPerformance, CategoryPerformance, ShareRow
     ├── components/closing/ ClosingSummaryView, ClosingDetails, ConfirmCloseSheet, DayNavigator, CafeNameCard
     ├── components/offline/ SyncStatusBar (+ PendingSalesNote), LocalSaleList, LocalSaleSheet
+    ├── components/stock/  StockBadge, StockAlertCard, MovementList, MovementForm, StockSettingsForm, StockSheet (Phase 14)
     ├── components/notifications/ NotificationSettingsCard (Phase 11)
     ├── lib/                money.ts, dates.ts, errors.ts, supabase.ts, supabase-config.ts (+ tests)
     │   ├── auth/           AuthProvider.tsx, messages.ts (+ test)
     │   ├── catalog/        validation.ts, api.ts, useCatalog.ts (+ tests)
     │   ├── sales/          cart.ts, messages.ts, filters.ts, api.ts, useSales.ts (+ tests)
     │   ├── stats/          periods.ts, report.ts, api.ts, messages.ts, useStatsReport.ts, useFocusRefresh.ts (+ tests)
-    │   ├── closing/        closing.ts, api.ts, pdf.ts, share.ts, messages.ts, useKeyedData.ts, useClosings.ts (+ tests)
-    │   ├── offline/        sqlDb, schema, store, classify, sync, status, text, catalogSource, expoDb, testDb, OfflineProvider, useSaleCatalog (+ tests)
+    │   ├── closing/        closing.ts, unsent.ts, api.ts, pdf.ts, share.ts, messages.ts, useKeyedData.ts, useClosings.ts (+ tests)
+    │   ├── stock/          quantity, stock, validation, messages, api (+ tests) (Phase 14)
+    │   ├── offline/        sqlDb, schema, store, stockStore, classify, sync, status, text, catalogSource, expoDb, testDb, OfflineProvider, useSaleCatalog (+ tests)
     │   └── notifications/  prefs, rules, controller, platform, expoPlatform, NotificationsProvider (+ tests)
     └── types/models.ts     Row types of the database tables
     └── theme/              colors.ts, spacing.ts, typography.ts
@@ -461,6 +501,7 @@ Legend: `[x]` implemented **and verified** · `[ ]` not done. Phases follow the 
 - [x] **Phase 11** — Notifications and smart reminders (owner's Phase 11 brief, 2026-12-12; the earlier plan listed final validation here). Verified by 34 unit tests (permission granted / denied / blocked / unavailable, master and individual switches, sync success once and never replayed, quiet for immediate sales, Action requise once with counts, pending reminder planned / cancelled / not repeated / not during a sync, closing reminder at Tunis time incl. the midnight boundary, closed day, disabled, time change, idempotent scheduling, cancel on sign-out, tap routes incl. invalid data, foreground filtering, offline planning, preferences restored after restart). Web build: Paramètres shows the notification card as unavailable in the browser and no permission is asked at start-up; the other screens still load. Android JS bundle export and expo-doctor (20/20) pass. **Not yet tested on a physical phone** (no device was connected): permission prompt, display, taps and background delivery are untested.
 - [x] **Phase 12** — Final QA, optimisation and release preparation (owner's brief, 2026-12-12). Security audit (RLS on all 6 tables, writes only through security-definer functions with a fixed `search_path`, no dynamic SQL, `anon` refused everywhere, no secret in the code or the git history, no token in the offline database). Fixes: raw server / SQL texts and ISO dates no longer reach the screen (server messages get French dates; unknown errors get a French sentence); the sale details sheet (`FormSheet`) now covers the whole screen with its own safe areas, starts below the status bar on short screens, scrolls and follows the keyboard on Android too; dead Phase 6 checkout helpers removed; Expo packages aligned with the latest SDK 58 patches (`expo-doctor` 20/20). Added `eas.json` (preview APK / production AAB, EAS environments, remote build numbers), the version at the bottom of Paramètres, and the Developer guide at the top of this file. Live regression on the real project with temporary "TEST P12" data: 28/28 server checks (statistics, comparisons, product and category figures, filters and search, closing, duplicate closing, changed figures, future closing, sale and cancellation on a closed day, closing frozen and fingerprint intact, historical names and prices, price and quantity limits, one sale for three submissions, anon refused, invalid login refused), plus in the app at 320×480: offline sale then automatic sync, sale sheet, no raw dates or horizontal overflow on the main screens. Test data removed afterwards (server and the browser's local database; the account is back to 0 sales, 0 products, 0 closings and the 6 categories). The Vente message for a closed day was checked by unit tests in this phase, not live (the app's browser session had expired; the Phase 10 live test already showed "12/12/2026" on that path). **Not tested on a physical phone; no signed APK/AAB/IPA built (needs the owner's Expo account).**
 - [x] **Phase 13** — Branding and Android release preparation (owner's brief, 2026-12-12). Owner's logo traced as a vector (94–95 % pixel overlap) and rendered into the icon, adaptive icon (foreground / background), themed monochrome icon, splash (`#003F2E`), notification icon and favicon; Expo's placeholder iOS icon removed. Session tokens moved to expo-secure-store (chunked, with a one-time move of the old session; 9 unit tests). Android permissions trimmed (`SYSTEM_ALERT_WINDOW` and storage removed), secure storage excluded from backups, no Face ID text. `eas.json` validated (preview APK, production AAB). Final Android manifest checked with `expo config --type introspect`. **Not tested on a physical phone; secure storage cannot run in the web build, so session restore on Android is covered by unit tests only. No APK built: EAS is not logged in on the PC.**
+- [x] **Phase 14** — Inventory management (owner's brief, 2026-12-21): see "Inventory management" in section C. Verified by 91 new SQL checks and 54 more unit tests, by a concurrency check on PostgreSQL 16 (20 identical requests → one sale and one deduction; 20 simultaneous sales of 3 with 28 left → 9 accepted, 11 refused, 1 left; 10 simultaneous cancellations → restored once), and in the web build at 390 px against a local PostgreSQL with these migrations: activation, entry, coffee in kg, sale, insufficient stock, sale and entry without the server, restart, synchronisation in order without duplicates, a sale and a correction refused after another device changed the stock, resend, cancellation, closing. **Not tested on a physical phone. Migration not applied to the live Supabase project.**
 
 Every screen shows real data from Supabase; no fake or hard-coded figures.
 
@@ -470,14 +511,14 @@ Every screen shows real data from Supabase; no fake or hard-coded figures.
 
 | Item | Status |
 |---|---|
-| **Current phase** | Phase 13 complete; waiting for the owner's approval |
-| **Last completed task** | Phase 13 branding and Android release preparation (2026-12-12) |
+| **Current phase** | Phase 14 complete, with the four fixes of its final review; waiting for the owner's merge of pull request 1 |
+| **Last completed task** | Phase 14 review fixes (2026-12-21) |
 | **Current task** | None in progress |
-| **Current blockers** | EAS login and physical-device testing (owner) |
+| **Current blockers** | Applying the Phase 14 migration to the live project, EAS login and physical-device testing (owner) |
 | **Known bugs** | None known |
-| **Latest successful tests** | On the owner's PC (Windows 11), 2026-12-12 (Phase 13): `npm run typecheck` 0 errors, `npm run lint` 0 problems, `npm test` 21 suites / 283 tests passed, `npm run test:db` 283/283 SQL checks passed (PGlite), `npx expo-doctor` 20/20. `npm audit`: 22 moderate (all through Expo's build tooling: minimatch via `@expo/fingerprint`, and jest's glob), 0 high, 0 critical; the suggested fix downgrades Expo, so not applied |
-| **Latest build status** | 2026-12-12 (Phase 12): `npx expo export` succeeded for **web** (3.2 MB), **android** and **ios** (Hermes bytecode bundle about 4.0 MB each). No signed native binary yet: EAS builds need the owner's Expo account, and the PC has no Android SDK / macOS. Web dev build tested by hand against the real Supabase project with the owner signed in (Phases 4–10), including a 375 px phone viewport. Earlier (cloud copy) `npx expo export` succeeded for android and ios. Not yet run on a physical device |
-| **Last Git commit** | See `git log -1` ("feat: Phase 13 branding and Android release preparation"), pushed to GitHub `main` |
+| **Latest successful tests** | In the cloud environment (Linux, Node 22), 2026-12-21 (Phase 14 with the review fixes): `npm run typecheck` 0 errors, `npm run lint` 0 problems, `npm test` 26 suites / 337 tests passed, `npm run test:db` 374/374 SQL checks passed (PGlite) and the same 374 on PostgreSQL 16. `npx expo-doctor` 18/20: the two others (app.json schema, React Native Directory) need exp.host and api.expo.dev, blocked by that environment's network; same result before Phase 14, and `app.json` and `package.json` are unchanged since the 20/20 of Phase 13. Run it again on the PC |
+| **Latest build status** | 2026-12-21 (Phase 14 with the review fixes): `npx expo export` succeeded for **web**, **android** and **ios**. No signed native binary yet: EAS builds need the owner's Expo account. Not yet run on a physical device |
+| **Last Git commit** | See `git log -1` ("fix: Phase 14 review") |
 
 ---
 
@@ -636,6 +677,21 @@ Chronological, newest last. Never delete earlier entries.
 - Modified: `app.json` (iOS icon, adaptive background `#003F2E`, splash `#003F2E` / 240, notification icon and colour, `blockedPermissions`, expo-secure-store plugin without Face ID), `src/lib/supabase.ts` (secure session storage), `package.json` / `package-lock.json` (expo-secure-store ~58.0.4 via `npx expo install`), README.
 - Tests (owner's PC): typecheck 0, lint 0, jest 21 suites / 283 tests, SQL 283/283, expo-doctor 20/20, web and android exports OK, `eas.json` validated with `@expo/eas-json`, Android manifest checked by introspection.
 
+### 2026-12-21 — Session 15: Phase 14 inventory management
+- Created: `supabase/migrations/20261221120000_stock_management.sql`, `supabase/tests/stock_test.sql`; `src/lib/stock/` (quantity, stock, validation, messages, api and 2 test files); `src/lib/offline/stockStore.ts`, `stockSync.test.ts`; `src/components/stock/` (6 components); `src/app/(tabs)/stock.tsx`, `src/app/mouvements.tsx`.
+- Modified: the offline queue (`schema`, `store`, `classify`, `sync`, `status`, `OfflineProvider`), notifications (stock alerts), the screens Accueil, Vente, Historique, Paramètres, Produits, Clôture, Synchronisation and their components, `src/theme/colors.ts` (brand colours), `src/types/models.ts`, the two SQL test scripts, `docs/architecture.md`, README.
+- Fixed on the way: the synchronisation banner had lost its background and row layout (`<Link asChild>` drops a style given as a function), it now opens the screen with `router.push`; the tab labels use the full width now that there are six tabs; `src/lib/sales/filters.test.ts` failed to load in the cloud environment before any change (Expo's native SQLite class is missing there), it now mocks the Supabase client.
+- Tests: typecheck 0, lint 0, jest 24 suites / 321 tests, SQL 369/369 (PGlite and PostgreSQL 16), expo-doctor 18/20 (network), exports OK. Not run: physical phone, live Supabase project.
+
+### 2026-12-21 — Session 15 (continued): Phase 14 review fixes
+Final review of pull request 1 asked for by the owner; four findings fixed with regression tests.
+- **Sale screen could freeze** (`OfflineProvider.tsx`, `lib/stock/api.ts`): after a sale, the app waited for a stock download without a time limit. The download no longer holds the confirmation, stock requests stop after 10 s, and a cart confirmed twice is one sale. Tests: `OfflineProvider.test.tsx` (new), `lib/stock/api.test.ts`.
+- **Stock depended on the phone's clock** (`stockStore.ts`, `store.ts`, local database version 3): replaced by a counter. Tests: `stockSync.test.ts` (clock ahead then corrected, jumps both ways, operation confirmed during a download, upgrade from version 2).
+- **Closing did not mention unsent sales** (`cloture.tsx`, `ConfirmCloseSheet.tsx`, new `lib/closing/unsent.ts`): French warning on the page and in the confirmation, link to Synchronisation; the sales are never changed. Test: `unsent.test.ts`.
+- **Cancellation after two unit changes** (`20261221120000_stock_management.sql`, not applied anywhere yet): an old quantity is no longer added to a newer count. The file is now one explicit transaction. Tests: `stock_test.sql`.
+- Checked again in the web build against a local PostgreSQL: sale confirmed while the stock download never answers, refused sale, offline sale, closing warning, synchronisation, cancellation, closing with a refused sale kept on the device. The migration left 20 existing sales, their lines, the products and a closing unchanged. The concurrency check gave the same results as before.
+- Results: see section F.
+
 ## H. Business Rules
 
 1. **Currency is TND** (Tunisian dinar, DT).
@@ -645,7 +701,7 @@ Chronological, newest last. Never delete earlier entries.
 5. **Revenue means gross revenue**, not net profit.
 6. **Products without sales must appear with zero values** (0 sold, 0 DT). A day without sales shows 0 DT.
 7. **Business dates use the `Africa/Tunis` time zone** to define days.
-8. **No inventory management in the MVP.**
+8. **Stock tracking is optional per product** (Phase 14). A tracked product cannot be sold beyond its stock; an untracked product is sold without limit. Stock changes only through recorded movements, which are never edited or deleted.
 9. **Offline sales must not be lost.**
 10. **Synchronisation must prevent duplicate transactions** (device-generated unique IDs, idempotent sync).
 
@@ -686,6 +742,11 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 - Statistics, history, closing and PDF need the connection; offline they show their error state (Vente keeps working).
 - In the build environment `npx expo install` cannot reach `api.expo.dev`; use `EXPO_OFFLINE=1 npx expo install <pkg>` there. On your own computer the normal command works.
 
+- Stock (Phase 14): each product has its own stock, without recipes (two products cannot share one ingredient); one purchase price per product, the latest typed, not a cost per delivery; settings and activation need a connection. Between two devices, an offline sale is only checked when it reaches the server, so it can be refused then. If stock is counted on one device while another still holds offline sales, those sales are deducted after the count: synchronise every device before counting. An offline sale of a product whose tracking starts later is deducted when it arrives.
+
+- The closing warning knows only the sales of the device that closes: another phone with unsent sales must be synchronised first.
+- The waiting time before an automatic retry still uses the phone's clock (Phase 10). If the clock is set back while a retry is planned, the queue may wait until that time; "Synchroniser maintenant" sends it at once.
+
 ### Pending decisions
 - Closing behaviour on a second attempt: **refused** (unique constraint + `close_day` check under the per-owner lock). New sales and cancellations on a closed day are refused too; Phase 10: a sale still on a device when its day is closed is refused by the server and stays there as "Action requise" (synchronise before closing). There is no reopening: a closing is final; a controlled reopening only if the owner asks.
 - Whether to commit the specification PDF under `docs/`.
@@ -724,6 +785,10 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 - **Local-first sales (Phase 10):** one path for every sale (device first, then queue), so online and offline behave the same and a confirmed sale is never lost; pending sales are never mixed into server figures.
 - **Sale-number search on submit only**, not on each keystroke (no debounce timer needed, no wasted requests on a phone network).
 
+- **Stock in its own tables** (Phase 14): `products` is untouched, so older app versions and existing data keep working, and "never configured" is simply "no row".
+- **Stock refusals use `P0001` with a hint** (`stock_insufficient`, `stock_conflict`, `stock_unit`, `stock_untracked`): an app version that does not know them shows the French message instead of blocking its queue.
+- **Corrections are compare-and-set:** the count is sent with the stock seen on the device, so a newer server value is never overwritten.
+
 ### Solutions already attempted
 - Pushing from the cloud copy failed with 403 (Claude GitHub App not installed). Solved on 2026-12-11 by pushing from the owner's PC with its own git credentials.
 
@@ -733,7 +798,7 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 
 The first item is the exact next task.
 
-1. **Wait for the owner's approval** of Phase 13 (no public release without it).
+1. **Owner: review Phase 14, back up, then run `supabase/migrations/20261221120000_stock_management.sql` once in the live project's SQL Editor.** Then open Stock and activate tracking product by product with a real count. No Phase 15 without the owner's approval.
 2. Owner: create a free Expo account, run the commands in "Production build (EAS)", install the preview APK on an Android phone and go through the device checklist.
 3. Recommended: test Phases 4–11 on an Android phone with Expo Go (`npx expo start`, scan the QR code): airplane mode during sales, notifications (permission, closing reminder, taps), "Partager le rapport PDF" (native share sheet).
 

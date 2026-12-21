@@ -11,7 +11,7 @@ import type { LocalSale } from '@/lib/offline/store';
 
 import type { NotificationPrefs } from './prefs';
 
-export type NotificationKind = 'sync' | 'attention' | 'pending' | 'closing';
+export type NotificationKind = 'sync' | 'attention' | 'pending' | 'closing' | 'stock';
 
 export type NotificationData = { kind: NotificationKind; date?: BusinessDate };
 
@@ -78,6 +78,20 @@ export function attentionContent(newCount: number, totalCount: number): Notifica
     newCount > 1 ? `${newCount} ventes n’ont pas pu être synchronisées.` : 'Une vente n’a pas pu être synchronisée.';
   const total = totalCount > newCount ? ` ${totalCount} ventes sont à vérifier au total.` : '';
   return { title: 'Action requise', body: `${lead}${total} Consultez les détails.`, data: { kind: 'attention' } };
+}
+
+// ---------- stock alerts (Phase 14) ----------
+
+/** Counts only, like the other notifications: product names stay in the app. */
+export function stockContent(alerts: { low: number; out: number }): NotificationContent {
+  const parts = [];
+  if (alerts.out > 0) parts.push(`${alerts.out} ${plural(alerts.out, 'produit', 'produits')} en rupture de stock`);
+  if (alerts.low > 0) parts.push(`${alerts.low} ${plural(alerts.low, 'produit', 'produits')} en stock faible`);
+  return {
+    title: alerts.out > 0 ? 'Rupture de stock' : 'Stock faible',
+    body: `${parts.join(' et ')}. Consultez la gestion du stock.`,
+    data: { kind: 'stock' },
+  };
 }
 
 // ---------- pending sales reminder ----------
@@ -227,7 +241,7 @@ export function isManagedId(id: string): boolean {
 
 // ---------- tap navigation ----------
 
-export type NotificationRoute = '/synchronisation' | { pathname: '/cloture'; params: { date: BusinessDate } } | '/cloture';
+export type NotificationRoute = '/synchronisation' | '/stock' | { pathname: '/cloture'; params: { date: BusinessDate } } | '/cloture';
 
 /**
  * Where a tapped notification leads. Anything unexpected (unknown kind,
@@ -237,6 +251,7 @@ export function routeForData(data: unknown, today: BusinessDate = toBusinessDate
   if (!data || typeof data !== 'object') return null;
   const { kind, date } = data as { kind?: unknown; date?: unknown };
   if (kind === 'sync' || kind === 'attention' || kind === 'pending') return '/synchronisation';
+  if (kind === 'stock') return '/stock';
   if (kind === 'closing') {
     if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && date <= today) {
       return { pathname: '/cloture', params: { date: date as BusinessDate } };

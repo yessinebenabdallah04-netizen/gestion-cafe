@@ -10,6 +10,7 @@ import { BUSINESS_TIMEZONE } from '@/lib/dates';
 import { CURRENCY_LABEL } from '@/lib/money';
 import { useAuth } from '@/lib/auth/AuthProvider';
 import { useOffline } from '@/lib/offline/OfflineProvider';
+import { movementCountLabel } from '@/lib/offline/status';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { spacing } from '@/theme';
 
@@ -59,8 +60,9 @@ export default function SettingsScreen() {
 
 function AccountCard() {
   const { session, signOut } = useAuth();
-  const { summary } = useOffline();
+  const { summary, movementSummary } = useOffline();
   const unsynced = summary.pending + summary.rejected;
+  const unsyncedMovements = movementSummary.pending;
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -87,6 +89,12 @@ function AccountCard() {
             <Notice
               tone="danger"
               message={`${unsynced > 1 ? `${unsynced} ventes ne sont` : '1 vente n’est'} pas encore sur le serveur. Elles restent enregistrées sur cet appareil, mais ne seront envoyées qu’après une nouvelle connexion avec ce compte. Synchronisez d’abord si possible.`}
+            />
+          ) : null}
+          {unsyncedMovements > 0 ? (
+            <Notice
+              tone="danger"
+              message={`${movementCountLabel(unsyncedMovements, 'pending')} : envoi seulement après une nouvelle connexion avec ce compte.`}
             />
           ) : null}
           <Button

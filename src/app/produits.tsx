@@ -4,6 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'reac
 
 import { CategoryForm } from '@/components/catalog/CategoryForm';
 import { ProductForm } from '@/components/catalog/ProductForm';
+import { StockSheet } from '@/components/stock/StockSheet';
 import { AppText, Button, Card, Chip, EmptyState, ErrorState, LoadingState, Screen } from '@/components/ui';
 import * as api from '@/lib/catalog/api';
 import { useCatalog } from '@/lib/catalog/useCatalog';
@@ -17,6 +18,9 @@ import {
   type ProductValues,
 } from '@/lib/catalog/validation';
 import { formatMillimes } from '@/lib/money';
+import { useOffline } from '@/lib/offline/OfflineProvider';
+import { formatQuantity } from '@/lib/stock/quantity';
+import { STATUS_LABELS, stockStatus } from '@/lib/stock/stock';
 import { colors, MIN_TOUCH_SIZE, radius, spacing, typography } from '@/theme';
 import type { Category, Product } from '@/types/models';
 
@@ -34,6 +38,9 @@ export default function ProductsScreen() {
   const [showInactive, setShowInactive] = useState(true);
   const [productEditor, setProductEditor] = useState<ProductEditor>({ open: false, product: null });
   const [categoryEditor, setCategoryEditor] = useState<CategoryEditor>({ open: false, category: null });
+  const [stockProduct, setStockProduct] = useState<Product | null>(null);
+  const { stock, refreshStock } = useOffline();
+  const stockByProduct = useMemo(() => new Map(stock.items.map((i) => [i.productId, i])), [stock.items]);
   const [listError, setListError] = useState<string | null>(null);
 
   const categoryNames = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
@@ -57,8 +64,20 @@ export default function ProductsScreen() {
           () => api.createProduct(values),
           (saved) => setProducts((list) => sortProducts([...list, saved])),
         );
-    if (!error) setProductEditor({ open: false, product: null });
+    if (!error) {
+      setProductEditor({ open: false, product: null });
+      void refreshStock(); // name and availability shown with the stock
+    }
     return error;
+  }
+
+  /** "Café · Stock : 12 pièces · Stock faible" (tracked products only). */
+  function productSubtitle(p: Product): string {
+    const category = categoryNames.get(p.category_id) ?? 'Sans catégorie';
+    const item = stockByProduct.get(p.id);
+    if (!item?.tracking) return category;
+    const status = stockStatus(item);
+    return `${category} · Stock : ${formatQuantity(item.quantityMilli, item.unit)}${status === 'available' ? '' : ` · ${STATUS_LABELS[status]}`}`;
   }
 
   async function removeProduct(product: Product) {
@@ -231,7 +250,7 @@ export default function ProductsScreen() {
                   key={p.id}
                   first={i === 0}
                   title={p.name}
-                  subtitle={categoryNames.get(p.category_id) ?? 'Sans catégorie'}
+                  subtitle={productSubtitle(p)}
                   value={formatMillimes(p.price_millimes)}
                   badge={p.is_active ? undefined : 'Désactivé'}
                   muted={!p.is_active}
@@ -306,7 +325,15 @@ export default function ProductsScreen() {
           onClose={() => setProductEditor({ open: false, product: null })}
           onSubmit={saveProduct}
           onDelete={removeProduct}
+          stock={productEditor.product ? (stockByProduct.get(productEditor.product.id) ?? null) : null}
+          onManageStock={(product) => {
+            setProductEditor({ open: false, product: null });
+            setStockProduct(product);
+          }}
         />
+      ) : null}
+      {stockProduct ? (
+        <StockSheet key={stockProduct.id} product={stockProduct} onClose={() => setStockProduct(null)} />
       ) : null}
       {categoryEditor.open ? (
         <CategoryForm

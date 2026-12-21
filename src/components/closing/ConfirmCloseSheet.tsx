@@ -10,6 +10,8 @@ type ConfirmCloseSheetProps = {
   visible: boolean;
   summary: ClosingSummary;
   today: BusinessDate;
+  /** Sales of the day that are not on the server yet (French), or null. */
+  warning: string | null;
   busy: boolean;
   error: string | null;
   onClose: () => void;
@@ -21,6 +23,7 @@ export function ConfirmCloseSheet({
   visible,
   summary,
   today,
+  warning,
   busy,
   error,
   onClose,
@@ -53,9 +56,10 @@ export function ConfirmCloseSheet({
           summary.date === today ? ' Clôturez aujourd’hui seulement après la dernière vente du jour.' : ''
         }`}
       />
+      <Notice tone="danger" message={warning} />
       <Notice tone="danger" message={error} />
       <Button
-        label="Clôturer définitivement"
+        label={warning ? 'Clôturer quand même' : 'Clôturer définitivement'}
         icon="lock-closed-outline"
         onPress={onConfirm}
         loading={busy}

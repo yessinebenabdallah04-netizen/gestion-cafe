@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { PendingSalesNote, SyncStatusBar } from '@/components/offline/SyncStatusBar';
+import { StockAlertCard } from '@/components/stock/StockAlertCard';
 import { BarChart } from '@/components/stats/BarChart';
 import { KpiGrid } from '@/components/stats/KpiGrid';
 import { ShareRow } from '@/components/stats/ShareRow';
@@ -41,6 +42,7 @@ export default function HomeScreen() {
       onRefresh={refresh}
       refreshing={refreshing}>
       <SyncStatusBar onlyWhenNeeded />
+      <StockAlertCard />
       {loading ? (
         <LoadingState message="Chargement du tableau de bord…" />
       ) : error || !report || !kpis ? (

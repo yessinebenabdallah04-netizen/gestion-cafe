@@ -5,13 +5,16 @@ import { ClosingDetails } from '@/components/closing/ClosingDetails';
 import { ClosingSummaryView } from '@/components/closing/ClosingSummaryView';
 import { ConfirmCloseSheet } from '@/components/closing/ConfirmCloseSheet';
 import { DayNavigator } from '@/components/closing/DayNavigator';
+import { StockAlertCard } from '@/components/stock/StockAlertCard';
 import { AppText, Button, Card, EmptyState, ErrorState, LoadingState, Notice, Screen } from '@/components/ui';
 import { closeDay, fetchClosingDay, type ClosingDay } from '@/lib/closing/api';
 import { useNotificationsOptional } from '@/lib/notifications/NotificationsProvider';
 import { isEmptySummary } from '@/lib/closing/closing';
 import { CLOSING_MESSAGES, closingErrorKind, closingErrorMessage } from '@/lib/closing/messages';
+import { UNSENT_UNKNOWN, unsentSales, unsentSalesWarning } from '@/lib/closing/unsent';
 import { useKeyedData } from '@/lib/closing/useKeyedData';
 import { isBusinessDate, toBusinessDate, type BusinessDate } from '@/lib/dates';
+import { useOffline } from '@/lib/offline/OfflineProvider';
 import { useFocusRefresh } from '@/lib/stats/useFocusRefresh';
 
 const loadMessage = (e: unknown) => closingErrorMessage(e, 'load');
@@ -31,6 +34,10 @@ export default function ClosingScreen() {
     loadMessage,
   );
   useFocusRefresh(refresh);
+
+  // Sales of this day still on this device: once the day is closed, the server refuses them.
+  const { localSales, dbError } = useOffline();
+  const warning = dbError ? UNSENT_UNKNOWN : unsentSalesWarning(unsentSales(localSales, date));
 
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -87,6 +94,16 @@ export default function ClosingScreen() {
               Ces chiffres sont calculés par le serveur à partir des ventes validées de la journée (heure de Tunis).
               Vérifiez-les, puis clôturez : ils seront enregistrés définitivement.
             </AppText>
+            <Notice tone="danger" message={warning} />
+            {warning ? (
+              <Button
+                label="Voir la synchronisation"
+                icon="sync-outline"
+                variant="secondary"
+                onPress={() => router.push('/synchronisation')}
+                fullWidth
+              />
+            ) : null}
             <Button
               label="Clôturer cette journée"
               icon="lock-closed-outline"
@@ -112,6 +129,7 @@ export default function ClosingScreen() {
             visible={confirming}
             summary={data.summary}
             today={today}
+            warning={warning}
             busy={busy}
             error={closeError}
             onClose={() => setConfirming(false)}
@@ -119,6 +137,9 @@ export default function ClosingScreen() {
           />
         </>
       )}
+
+      {/* Today's stock, for tomorrow's orders: information only, not part of the closing. */}
+      {date === today ? <StockAlertCard /> : null}
 
       <Button
         label="Historique des clôtures"

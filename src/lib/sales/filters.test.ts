@@ -19,6 +19,9 @@ import { ALL_SALES_KEY } from './useSales';
 import { validateRange } from '@/lib/stats/periods';
 import { toBusinessDate } from '@/lib/dates';
 
+// Nothing here talks to Supabase; without this, useSales would open the native session storage.
+jest.mock('@/lib/supabase', () => ({ requireSupabase: () => ({}) }));
+
 // Friday 11 December 2026 (Tunis).
 const TODAY = '2026-12-11';
 const express = { id: 'p1', name: 'Express', active: true };

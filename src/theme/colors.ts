@@ -9,6 +9,9 @@ export const palette = {
   lightGreen: '#EAF4EA',
   darkBrown: '#3E2723',
   secondaryBrown: '#5D4037',
+  /** Logo colours (Phase 13), used in the app by the Stock section only (Phase 14 brief). */
+  brandGreen: '#003F2E',
+  mint: '#1AE691',
 } as const;
 
 export const colors = {
@@ -22,6 +25,10 @@ export const colors = {
   textSecondary: palette.secondaryBrown,
   textMuted: 'rgba(93, 64, 55, 0.7)',
   border: 'rgba(62, 39, 35, 0.12)',
+  brand: palette.brandGreen,
+  brandAccent: palette.mint,
+  brandSoft: '#E3FBF1',
+  onBrandMuted: 'rgba(255, 255, 255, 0.8)',
   // Error feedback must stay distinguishable; kept muted to respect the palette.
   danger: '#B3261E',
   dangerSoft: '#FBEAEA',

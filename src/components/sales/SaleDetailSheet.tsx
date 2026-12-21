@@ -163,7 +163,7 @@ export function SaleDetailSheet({ sale, onClose, onCancelled }: SaleDetailSheetP
           <View style={styles.block}>
             <AppText>
               La vente restera dans l’historique, marquée « Annulée », mais ne comptera plus dans le chiffre d’affaires
-              ni dans les statistiques.
+              ni dans les statistiques. Les quantités déduites du stock seront rétablies.
             </AppText>
             <TextField
               label="Motif (facultatif)"
