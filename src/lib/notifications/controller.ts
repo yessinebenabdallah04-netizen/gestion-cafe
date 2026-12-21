@@ -5,6 +5,7 @@
  * (re)schedules what changed.
  */
 import type { LocalSale } from '@/lib/offline/store';
+import { alertStates, newAlerts, type AlertStates, type StockItem } from '@/lib/stock/stock';
 
 import type { NotificationPlatform } from './platform';
 import type { NotificationPrefs } from './prefs';
@@ -17,6 +18,7 @@ import {
   planClosingReminders,
   planPendingReminder,
   reconcile,
+  stockContent,
   syncDoneContent,
   waitedSyncedSales,
   type PlannedNotification,
@@ -95,6 +97,26 @@ export function createNotificationController(deps: { platform: NotificationPlatf
     }
   }
 
+  /**
+   * Low / out-of-stock alerts. The conditions already announced are kept on
+   * the device, so an unchanged one is never announced twice, also after a
+   * restart; they are updated even when muted (no replay later).
+   */
+  async function onStock(input: { ownerId: string; items: readonly StockItem[]; prefs: NotificationPrefs }) {
+    const key = `notif_stock:${input.ownerId}`;
+    const raw = await kv.get(key);
+    const known = parseAlerts(raw);
+    const current = alertStates(input.items);
+    const next = JSON.stringify(current);
+    if (next === raw) return;
+    const fresh = newAlerts(known, current);
+    await kv.set(key, next); // before showing: a failure must not repeat the alert
+    if (fresh.low + fresh.out > 0 && input.prefs.enabled && input.prefs.stock && (await granted())) {
+      await platform.ensureChannels(); // the stock channel is new for phones that enabled notifications earlier
+      await platform.presentNow(stockContent(fresh));
+    }
+  }
+
   /** One reminder for sales still waiting after 2 h; cancelled as soon as nothing waits. */
   async function refreshPending(input: {
     ownerId: string;
@@ -138,7 +160,7 @@ export function createNotificationController(deps: { platform: NotificationPlatf
     for (const n of schedule) await platform.schedule(n);
   }
 
-  return { requestEnable, onSales, refreshPending, refreshClosing, cancelAll, granted };
+  return { requestEnable, onSales, onStock, refreshPending, refreshClosing, cancelAll, granted };
 }
 
 export type NotificationController = ReturnType<typeof createNotificationController>;
@@ -150,5 +172,14 @@ function parseIds(raw: string | null): string[] {
     return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
   } catch {
     return [];
+  }
+}
+
+function parseAlerts(raw: string | null): AlertStates {
+  try {
+    const value: unknown = JSON.parse(raw ?? '{}');
+    return value && typeof value === 'object' ? (value as AlertStates) : {};
+  } catch {
+    return {};
   }
 }

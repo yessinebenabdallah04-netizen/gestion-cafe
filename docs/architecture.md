@@ -103,3 +103,12 @@ Aggregations (daily revenue, per-product stats including zero-sale products) are
 - **Clock and time zone on devices**: business dates come from the sale timestamp converted to Africa/Tunis, never from the device's local date string.
 - **Sync conflicts**: single owner, so conflicts are limited to cancel-vs-sync; handled by UUID upserts.
 - **Expo Go limits**: every chosen module is in Expo Go for SDK 58, so no development build is needed for the MVP.
+
+## 8. Inventory (Phase 14)
+
+- `product_stock` (one row per tracked product) holds the current quantity; `stock_movements` is the append-only journal that explains it. Quantities are integers in thousandths of the unit.
+- Writes go only through security-definer functions under the per-owner lock. `record_sale` checks and deducts in the sale's transaction; `cancel_sale` restores from the sale's own movements.
+- On the device, sales and movements share one ordered queue with device-generated ids. The stock shown is the last server copy plus the operations it does not include yet.
+- Conflicts are refused, never merged silently: a sale without enough stock and a correction based on an outdated count both stay on the device as "Action requise".
+
+Details and rules: README, section C, "Inventory management (Phase 14)".

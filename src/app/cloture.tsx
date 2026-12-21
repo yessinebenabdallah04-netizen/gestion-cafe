@@ -5,6 +5,7 @@ import { ClosingDetails } from '@/components/closing/ClosingDetails';
 import { ClosingSummaryView } from '@/components/closing/ClosingSummaryView';
 import { ConfirmCloseSheet } from '@/components/closing/ConfirmCloseSheet';
 import { DayNavigator } from '@/components/closing/DayNavigator';
+import { StockAlertCard } from '@/components/stock/StockAlertCard';
 import { AppText, Button, Card, EmptyState, ErrorState, LoadingState, Notice, Screen } from '@/components/ui';
 import { closeDay, fetchClosingDay, type ClosingDay } from '@/lib/closing/api';
 import { useNotificationsOptional } from '@/lib/notifications/NotificationsProvider';
@@ -119,6 +120,9 @@ export default function ClosingScreen() {
           />
         </>
       )}
+
+      {/* Today's stock, for tomorrow's orders: information only, not part of the closing. */}
+      {date === today ? <StockAlertCard /> : null}
 
       <Button
         label="Historique des clôtures"

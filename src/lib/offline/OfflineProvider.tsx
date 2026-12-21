@@ -1,7 +1,8 @@
 /**
  * Offline mode for the signed-in owner: opens the local SQLite database,
  * follows the connection, saves every confirmed sale on the device first and
- * sends the queue to the server (sync.ts).
+ * sends the queue to the server (sync.ts). Stock movements (Phase 14) follow
+ * the same path, in the same queue.
  *
  * Synchronisation starts: when the app opens, when the connection comes back,
  * when the app returns to the foreground, right after a sale, every 15 s while
@@ -16,12 +17,25 @@ import { AppState } from 'react-native';
 import { useAuth } from '@/lib/auth/AuthProvider';
 import { buildSalePayload, validateCart, type Cart } from '@/lib/sales/cart';
 import * as salesApi from '@/lib/sales/api';
+import * as stockApi from '@/lib/stock/api';
+import { stockErrorMessage } from '@/lib/stock/messages';
+import type { StockItem } from '@/lib/stock/stock';
+import type { MovementValues } from '@/lib/stock/validation';
 import type { Category, Product } from '@/types/models';
 
 import type { SyncFailure } from './classify';
 import { openLocalDb } from './expoDb';
 import type { SqlDb } from './sqlDb';
-import { summarizeQueue, syncState, type QueueSummary, type SyncState } from './status';
+import {
+  summarizeMovements,
+  summarizeQueue,
+  syncState,
+  wholeQueue,
+  type MovementSummary,
+  type QueueSummary,
+  type SyncState,
+} from './status';
+import * as stockStore from './stockStore';
 import * as store from './store';
 import { createSyncEngine, type SyncEngine } from './sync';
 
@@ -39,6 +53,20 @@ export type RecordResult =
   /** Not saved at all (invalid cart or local storage failure). */
   | { ok: false; message: string };
 
+export type MovementResult =
+  | { ok: true; state: stockStore.LocalMovementStatus; movement: stockStore.LocalMovement }
+  | { ok: false; message: string };
+
+/** Stock as this device knows it (Phase 14). */
+export type StockState = {
+  /** Every product with stock settings, waiting operations of this device included. */
+  items: StockItem[];
+  /** When the server's stock was last downloaded; null = never on this device. */
+  updatedAt: string | null;
+  /** Why the last download failed (French), or null. */
+  error: string | null;
+};
+
 type OfflineContextValue = {
   /** Local database opened (false while opening or if it failed). */
   ready: boolean;
@@ -54,7 +82,18 @@ type OfflineContextValue = {
   clockOffsetMs: number | null;
   /** Increases each time sales reached the server: screens showing server figures refresh. */
   syncVersion: number;
+  stock: StockState;
+  /** Stock movements made here: waiting, refused, or synchronised in the last 24 h. */
+  localMovements: stockStore.LocalMovement[];
+  movementSummary: MovementSummary;
+  /** Downloads the server's stock again (after a change, or when a screen opens). */
+  refreshStock: () => Promise<void>;
+  /** Saves an entry, exit or correction on the device, then sends it. */
+  recordMovement: (item: StockItem, values: MovementValues) => Promise<MovementResult>;
+  dismissMovement: (id: string) => Promise<void>;
   recordSale: (cart: Cart) => Promise<RecordResult>;
+  /** Sends again a sale refused for lack of stock. Resolves with a French error, or null. */
+  resendSale: (id: string) => Promise<string | null>;
   syncNow: () => Promise<void>;
   saveCatalog: (catalog: { categories: Category[]; products: Product[] }) => Promise<void>;
   loadCatalog: () => Promise<store.CachedCatalog | null>;
@@ -65,6 +104,15 @@ type OfflineContextValue = {
 const OfflineContext = createContext<OfflineContextValue | null>(null);
 
 const EMPTY_SUMMARY: QueueSummary = { pending: 0, rejected: 0, syncedRecently: 0, maxAttempts: 0 };
+
+/** What the device holds for one owner; never shown to another one. */
+type LocalData = {
+  ownerId: string;
+  sales: store.LocalSale[];
+  movements: stockStore.LocalMovement[];
+  stock: stockStore.LocalStock | null;
+  lastSyncAt: string | null;
+};
 
 function isOnline(state: Network.NetworkState): boolean {
   return state.isConnected !== false && state.isInternetReachable !== false;
@@ -79,8 +127,8 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [online, setOnline] = useState(true);
   const [syncing, setSyncing] = useState(false);
-  const [localSales, setLocalSales] = useState<store.LocalSale[]>([]);
-  const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
+  const [localData, setLocalData] = useState<LocalData | null>(null);
+  const [stockError, setStockError] = useState<string | null>(null);
   // Kept per owner: another account's failure is never shown.
   const [failureState, setFailureState] = useState<{ ownerId: string | null; failure: SyncFailure | null }>({
     ownerId: null,
@@ -112,7 +160,11 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         const device = await store.getDeviceId(opened, randomUUID);
         const offset = await store.getMeta(opened, 'clock_offset_ms');
         if (!active) return;
-        engine.current = createSyncEngine({ db: opened, recordSale: salesApi.recordSale });
+        engine.current = createSyncEngine({
+          db: opened,
+          recordSale: salesApi.recordSale,
+          recordMovement: stockApi.recordMovement,
+        });
         setDeviceId(device);
         setClockOffsetMs(offset === null ? null : Number(offset));
         setDb(opened);
@@ -143,9 +195,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
 
   const reloadLocal = useCallback(async () => {
     if (!db || !ownerId) return; // nothing shown without a signed-in owner (see visibleSales)
-    const local = await readLocal(db, ownerId);
-    setLocalSales(local.sales);
-    setLastSyncAt(local.lastSyncAt);
+    setLocalData(await readLocal(db, ownerId));
   }, [db, ownerId]);
 
   // New owner or database: fresh list.
@@ -154,9 +204,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     let active = true;
     readLocal(db, ownerId).then(
       (local) => {
-        if (!active) return;
-        setLocalSales(local.sales);
-        setLastSyncAt(local.lastSyncAt);
+        if (active) setLocalData(local);
       },
       () => undefined,
     );
@@ -164,6 +212,18 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       active = false;
     };
   }, [db, ownerId]);
+
+  const refreshStock = useCallback(async () => {
+    if (!db || !ownerId || !onlineRef.current) return;
+    const requestedAt = new Date();
+    try {
+      await stockStore.saveStock(db, ownerId, await stockApi.fetchStock(), requestedAt);
+      setStockError(null);
+    } catch (error) {
+      setStockError(stockErrorMessage(error)); // the previous copy stays in use
+    }
+    await reloadLocal();
+  }, [db, ownerId, reloadLocal]);
 
   const runSync = useCallback(
     async (manual: boolean) => {
@@ -181,7 +241,10 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
           await store.setMeta(db, 'clock_offset_ms', String(result.clockOffsetMs));
           setClockOffsetMs(result.clockOffsetMs);
         }
-        if (result.synced > 0) setSyncVersion((v) => v + 1);
+        // The server's stock moved, or refused an operation because it had moved: get the real figures.
+        const done = result.synced + result.movementsSynced;
+        if (done + result.rejected + result.movementsRejected > 0) await refreshStock();
+        if (done > 0) setSyncVersion((v) => v + 1);
       } catch {
         setLastFailure({
           kind: 'retry',
@@ -193,17 +256,17 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         await reloadLocal();
       }
     },
-    [db, ownerId, reloadLocal, setLastFailure],
+    [db, ownerId, refreshStock, reloadLocal, setLastFailure],
   );
 
   // Automatic triggers: start, connection back, foreground, regular tick.
   useEffect(() => {
-    if (db && ownerId && online) void runSync(false);
-  }, [db, ownerId, online, runSync]);
+    if (db && ownerId && online) void runSync(false).then(refreshStock);
+  }, [db, ownerId, online, runSync, refreshStock]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active' && onlineRef.current) void runSync(false);
+      if (s === 'active' && onlineRef.current) void runSync(false).then(refreshStock);
     });
     const timer = setInterval(() => {
       if (onlineRef.current && !engine.current?.isRunning()) void runSync(false);
@@ -212,7 +275,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       sub.remove();
       clearInterval(timer);
     };
-  }, [runSync]);
+  }, [runSync, refreshStock]);
 
   const recordSale = useCallback(
     async (cart: Cart): Promise<RecordResult> => {
@@ -222,13 +285,21 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         return { ok: false, message: dbError ?? 'Stockage local en cours d’ouverture. Réessayez dans un instant.' };
       }
       let saved: store.LocalSale;
-      try {
-        // 1. Saved on the device first (atomic): nothing is lost if the app closes now.
-        saved = await store.enqueueSale(db, {
+      const save = () =>
+        store.enqueueSale(db, {
           ownerId,
           deviceId,
           payload: buildSalePayload(cart, randomUUID(), new Date(), randomUUID),
           now: new Date(),
+        });
+      try {
+        // 1. Saved on the device first (atomic): nothing is lost if the app closes now.
+        //    Refused if the known stock is too low; online, the copy may be old (restocked
+        //    from another device), so it is downloaded again before refusing.
+        saved = await save().catch(async (error: unknown) => {
+          if (!(error instanceof store.StockShortageError) || !onlineRef.current) throw error;
+          await refreshStock();
+          return save();
         });
       } catch (error) {
         return {
@@ -255,7 +326,69 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       }
       return { ok: true, state: 'pending', sale: saved };
     },
+    [db, ownerId, deviceId, dbError, refreshStock, reloadLocal, runSync],
+  );
+
+  const resendSale = useCallback(
+    async (id: string): Promise<string | null> => {
+      if (!db || !ownerId) return dbError ?? 'Stockage local en cours d’ouverture. Réessayez dans un instant.';
+      await refreshStock();
+      try {
+        await store.requeueSale(db, ownerId, id);
+      } catch (error) {
+        return error instanceof store.LocalSaleError ? error.message : 'La vente n’a pas pu être renvoyée. Réessayez.';
+      }
+      await reloadLocal();
+      if (onlineRef.current) await runSync(false);
+      return null;
+    },
+    [db, ownerId, dbError, refreshStock, reloadLocal, runSync],
+  );
+
+  const recordMovement = useCallback(
+    async (item: StockItem, values: MovementValues): Promise<MovementResult> => {
+      if (!db || !ownerId || !deviceId) {
+        return { ok: false, message: dbError ?? 'Stockage local en cours d’ouverture. Réessayez dans un instant.' };
+      }
+      let saved: stockStore.LocalMovement;
+      try {
+        saved = await stockStore.enqueueMovement(db, {
+          id: randomUUID(),
+          ownerId,
+          deviceId,
+          productId: item.productId,
+          values,
+          seen: { unit: item.unit, quantityMilli: item.quantityMilli },
+          now: new Date(),
+        });
+      } catch (error) {
+        await reloadLocal();
+        const reason = error instanceof stockStore.LocalMovementError ? error.message : 'Réessayez.';
+        return { ok: false, message: `Rien n’a été enregistré. ${reason}` };
+      }
+      await reloadLocal();
+      if (onlineRef.current) {
+        await runSync(false);
+        let current = await stockStore.getLocalMovement(db, saved.id);
+        // The run in progress may have started before this movement was saved: one more pass.
+        if (current?.status === 'pending' && current.attempts === 0) {
+          await runSync(false);
+          current = await stockStore.getLocalMovement(db, saved.id);
+        }
+        saved = current ?? saved;
+      }
+      return { ok: true, state: saved.status, movement: saved };
+    },
     [db, ownerId, deviceId, dbError, reloadLocal, runSync],
+  );
+
+  const dismissMovement = useCallback(
+    async (id: string) => {
+      if (!db) return;
+      await stockStore.dismissMovement(db, id);
+      await reloadLocal();
+    },
+    [db, reloadLocal],
   );
 
   const syncNow = useCallback(() => runSync(true), [runSync]);
@@ -268,18 +401,23 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
   );
   const loadCatalog = useCallback(async () => (db && ownerId ? store.loadCatalog(db, ownerId) : null), [db, ownerId]);
 
-  // Only the signed-in owner's sales (the list is reloaded when the owner changes).
-  const visibleSales = useMemo(
-    () => (db && ownerId ? localSales.filter((s) => s.ownerId === ownerId) : []),
-    [db, ownerId, localSales],
+  // Only the signed-in owner's data (reloaded when the owner changes).
+  const local = localData?.ownerId === ownerId ? localData : null;
+  const visibleSales = useMemo(() => local?.sales ?? [], [local]);
+  const localMovements = useMemo(() => local?.movements ?? [], [local]);
+  const lastSyncAt = local?.lastSyncAt ?? null;
+  const stock = useMemo<StockState>(
+    () => ({ items: local?.stock?.items ?? [], updatedAt: local?.stock?.updatedAt ?? null, error: stockError }),
+    [local, stockError],
   );
   const kv = useMemo(
     () => (db ? { get: (key: string) => store.getMeta(db, key), set: (key: string, value: string) => store.setMeta(db, key, value) } : null),
     [db],
   );
   const summary = useMemo(() => (visibleSales.length ? summarizeQueue(visibleSales) : EMPTY_SUMMARY), [visibleSales]);
+  const movementSummary = useMemo(() => summarizeMovements(localMovements), [localMovements]);
   const authError = lastFailure?.kind === 'auth' ? lastFailure : null;
-  const state = syncState({ online, syncing, summary, authError });
+  const state = syncState({ online, syncing, summary: wholeQueue(summary, movementSummary), authError });
 
   const value = useMemo<OfflineContextValue>(
     () => ({
@@ -294,21 +432,32 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       lastFailure,
       clockOffsetMs,
       syncVersion,
+      stock,
+      localMovements,
+      movementSummary,
+      refreshStock,
+      recordMovement,
+      dismissMovement,
       recordSale,
+      resendSale,
       syncNow,
       saveCatalog,
       loadCatalog,
       kv,
     }),
-    [db, dbError, online, syncing, state, summary, visibleSales, lastSyncAt, lastFailure, clockOffsetMs, syncVersion, recordSale, syncNow, saveCatalog, loadCatalog, kv],
+    [db, dbError, online, syncing, state, summary, visibleSales, lastSyncAt, lastFailure, clockOffsetMs, syncVersion, stock, localMovements, movementSummary, refreshStock, recordMovement, dismissMovement, recordSale, resendSale, syncNow, saveCatalog, loadCatalog, kv],
   );
 
   return <OfflineContext.Provider value={value}>{children}</OfflineContext.Provider>;
 }
 
-async function readLocal(db: SqlDb, ownerId: string) {
+async function readLocal(db: SqlDb, ownerId: string): Promise<LocalData> {
+  const syncedSince = new Date(Date.now() - RECENT_SYNCED_MS);
   return {
-    sales: await store.listLocalSales(db, ownerId, { syncedSince: new Date(Date.now() - RECENT_SYNCED_MS) }),
+    ownerId,
+    sales: await store.listLocalSales(db, ownerId, { syncedSince }),
+    movements: await stockStore.listLocalMovements(db, ownerId, syncedSince),
+    stock: await stockStore.loadStock(db, ownerId),
     lastSyncAt: await store.getMeta(db, `last_sync_at:${ownerId}`),
   };
 }

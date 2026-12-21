@@ -8,11 +8,13 @@
  *   signs in again; the sale stays pending.
  * - rejected: the server checked the sale and refused it (closed day, date in
  *   the future, unknown product, invalid data). Sending it again cannot change
- *   the answer, so it is kept as it is and needs the owner's attention.
+ *   the answer, so it is kept as it is and needs the owner's attention. Only a
+ *   sale refused for lack of stock can be sent again, by the owner, once the
+ *   stock was corrected (store.requeueSale).
  */
 import { isNetworkError } from '@/lib/errors';
 
-import { frenchDates } from './text';
+import { frenchDates, serverSentence } from './text';
 
 export type FailureKind = 'retry' | 'auth' | 'rejected';
 
@@ -29,16 +31,19 @@ const AUTH_CODES = new Set(['28000', '42501', 'PGRST301', 'PGRST302', 'PGRST303'
 /** Raised by record_sale or the database after checking the sale. */
 const REJECT_CODES = new Set(['P0001', '22023', '23503', '23505', '23514', '22P02', '22007', '22008']);
 
-type ErrorShape = { code?: unknown; message?: unknown; status?: unknown };
+/** Hint of the server's stock refusals (Phase 14), kept as the local error code. */
+export const STOCK_INSUFFICIENT = 'stock_insufficient';
 
-export function classifyFailure(error: unknown): SyncFailure {
+type ErrorShape = { code?: unknown; message?: unknown; status?: unknown; hint?: unknown };
+
+export function classifyFailure(error: unknown, subject: 'sale' | 'movement' = 'sale'): SyncFailure {
   if (error instanceof SyncTimeoutError) {
     return { kind: 'retry', code: 'timeout', message: 'Le serveur n’a pas répondu à temps. Nouvel essai automatique.' };
   }
   if (isNetworkError(error)) {
     return { kind: 'retry', code: 'network', message: 'Pas de connexion au serveur. Nouvel essai automatique.' };
   }
-  const { code, message, status } = (error && typeof error === 'object' ? error : {}) as ErrorShape;
+  const { code, message, status, hint } = (error && typeof error === 'object' ? error : {}) as ErrorShape;
   const text = typeof message === 'string' && message ? message : '';
   if ((typeof code === 'string' && AUTH_CODES.has(code)) || status === 401) {
     return {
@@ -48,7 +53,10 @@ export function classifyFailure(error: unknown): SyncFailure {
     };
   }
   if (typeof code === 'string' && REJECT_CODES.has(code)) {
-    return { kind: 'rejected', code, message: rejectionMessage(code, text) };
+    if (code === 'P0001' && typeof hint === 'string' && hint.startsWith('stock_')) {
+      return { kind: 'rejected', code: hint, message: stockRejection(hint, text, subject) };
+    }
+    return { kind: 'rejected', code, message: subject === 'sale' ? rejectionMessage(code, text) : movementRejection(code, text) };
   }
   return {
     kind: 'retry',
@@ -56,6 +64,23 @@ export function classifyFailure(error: unknown): SyncFailure {
     // The raw server text may be technical (English, SQL): never shown, the code is kept for diagnosis.
     message: 'Erreur inattendue du serveur. Nouvel essai automatique.',
   };
+}
+
+function stockRejection(hint: string, serverText: string, subject: 'sale' | 'movement'): string {
+  if (subject === 'sale') {
+    return `${serverSentence(serverText)} La vente reste sur cet appareil et n’est pas comptée : corrigez le stock, puis renvoyez-la.`;
+  }
+  const next =
+    hint === 'stock_conflict'
+      ? 'La correction n’a pas été appliquée, pour ne pas effacer ce changement : recomptez, puis refaites la correction.'
+      : 'Le mouvement n’a pas été appliqué.';
+  return `${serverSentence(serverText)} ${next}`;
+}
+
+function movementRejection(code: string, rawText: string): string {
+  if (code === '23503') return 'Ce produit n’existe plus sur le serveur. Le mouvement n’a pas été appliqué.';
+  const reason = (code === 'P0001' || code === '22023') && rawText ? serverSentence(rawText) : 'Données invalides.';
+  return `Refusé par le serveur : ${reason} Le mouvement n’a pas été appliqué.`;
 }
 
 function rejectionMessage(code: string, rawText: string): string {

@@ -13,8 +13,10 @@ import { UNAVAILABLE_PLATFORM } from './platform';
 
 const CHANNEL_SYNC = 'synchronisation';
 const CHANNEL_REMINDERS = 'rappels';
+const CHANNEL_STOCK = 'stock';
 
 function channelFor(kind: unknown): string {
+  if (kind === 'stock') return CHANNEL_STOCK;
   return kind === 'closing' || kind === 'pending' ? CHANNEL_REMINDERS : CHANNEL_SYNC;
 }
 
@@ -43,6 +45,11 @@ const expoPlatform: NotificationPlatform = {
     await Notifications.setNotificationChannelAsync(CHANNEL_REMINDERS, {
       name: 'Rappels',
       description: 'Rappel de clôture journalière et ventes en attente.',
+      importance: AndroidImportance.DEFAULT,
+    });
+    await Notifications.setNotificationChannelAsync(CHANNEL_STOCK, {
+      name: 'Alertes de stock',
+      description: 'Produits en stock faible ou en rupture.',
       importance: AndroidImportance.DEFAULT,
     });
   },

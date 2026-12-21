@@ -3,6 +3,7 @@
  * Pure, so every case is unit-tested.
  */
 import { ERROR_AFTER_ATTEMPTS, type SyncFailure } from './classify';
+import type { LocalMovement } from './stockStore';
 import type { LocalSale } from './store';
 
 export { frenchDates } from './text';
@@ -47,10 +48,31 @@ export function summarizeQueue(sales: readonly LocalSale[]): QueueSummary {
   return { pending, rejected, syncedRecently, maxAttempts };
 }
 
+/** Stock movements waiting or refused (Phase 14), counted apart from sales. */
+export type MovementSummary = Pick<QueueSummary, 'pending' | 'rejected' | 'maxAttempts'>;
+
+export function summarizeMovements(movements: readonly Pick<LocalMovement, 'status' | 'attempts'>[]): MovementSummary {
+  const waiting = movements.filter((m) => m.status === 'pending' || m.status === 'syncing');
+  return {
+    pending: waiting.length,
+    rejected: movements.filter((m) => m.status === 'rejected').length,
+    maxAttempts: waiting.reduce((max, m) => Math.max(max, m.attempts), 0),
+  };
+}
+
+/** Everything waiting on this device, for the overall state. */
+export function wholeQueue(sales: QueueSummary, movements: MovementSummary): MovementSummary {
+  return {
+    pending: sales.pending + movements.pending,
+    rejected: sales.rejected + movements.rejected,
+    maxAttempts: Math.max(sales.maxAttempts, movements.maxAttempts),
+  };
+}
+
 export function syncState(input: {
   online: boolean;
   syncing: boolean;
-  summary: QueueSummary;
+  summary: MovementSummary;
   authError: SyncFailure | null;
 }): SyncState {
   const { online, syncing, summary, authError } = input;
@@ -72,6 +94,11 @@ export function countLabel(n: number, what: 'pending' | 'rejected' | 'synced'): 
     case 'synced':
       return `${n} vente${plural} synchronisée${plural}`;
   }
+}
+
+/** "2 mouvements de stock en attente", "1 mouvement de stock à vérifier". */
+export function movementCountLabel(n: number, what: 'pending' | 'rejected'): string {
+  return `${n} mouvement${n > 1 ? 's' : ''} de stock ${what === 'pending' ? 'en attente' : 'à vérifier'}`;
 }
 
 /** Clock warning when the device is more than 5 minutes away from the server. */

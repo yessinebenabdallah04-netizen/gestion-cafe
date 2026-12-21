@@ -129,7 +129,7 @@ export const CATALOG_MESSAGES = {
   duplicateProduct: 'Un produit porte déjà ce nom.',
   duplicateCategory: 'Une catégorie porte déjà ce nom.',
   productHasSales:
-    'Ce produit figure dans des ventes : il ne peut pas être supprimé. Désactivez-le pour qu’il ne soit plus proposé à la vente.',
+    'Ce produit figure dans des ventes ou des mouvements de stock : il ne peut pas être supprimé. Désactivez-le pour qu’il ne soit plus proposé à la vente.',
   categoryHasProducts:
     'Cette catégorie contient des produits. Déplacez-les vers une autre catégorie ou supprimez-les d’abord.',
   invalid: 'Valeur refusée par le serveur. Vérifiez les champs.',

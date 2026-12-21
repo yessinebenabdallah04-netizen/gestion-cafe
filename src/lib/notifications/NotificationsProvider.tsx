@@ -42,7 +42,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const { session, status } = useAuth();
   const ownerId = session?.user.id ?? null;
   const offline = useOffline();
-  const { kv, localSales, syncing, online } = offline;
+  const { kv, localSales, syncing, online, stock } = offline;
 
   const controller = useMemo(
     () => (kv ? createNotificationController({ platform: notificationPlatform, kv }) : null),
@@ -119,6 +119,19 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       }
     });
   }, [controller, ownerId, loaded, localSales, prefs, syncing, permission]);
+
+  // Stock alerts (Phase 14), once this device has a stock copy; not during a
+  // synchronisation, while the quantities are being refreshed.
+  useEffect(() => {
+    if (!controller || !ownerId || !loaded || syncing || !stock.updatedAt) return;
+    chain.current = chain.current.then(async () => {
+      try {
+        await controller.onStock({ ownerId, items: stock.items, prefs });
+      } catch {
+        // Same rule: never disturb the rest of the app.
+      }
+    });
+  }, [controller, ownerId, loaded, stock, prefs, syncing]);
 
   // Closing reminders for the next days, kept in line with the settings and today's closing.
   useEffect(() => {

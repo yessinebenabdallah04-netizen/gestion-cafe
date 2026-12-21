@@ -1,8 +1,11 @@
+import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { AppText, FormSheet, Notice } from '@/components/ui';
+import { AppText, Button, FormSheet, Notice } from '@/components/ui';
 import { formatDateTimeFr } from '@/lib/dates';
 import { formatMillimes } from '@/lib/money';
+import { STOCK_INSUFFICIENT } from '@/lib/offline/classify';
+import { useOffline } from '@/lib/offline/OfflineProvider';
 import type { LocalSale } from '@/lib/offline/store';
 import { itemCountLabel } from '@/lib/sales/messages';
 import { colors, radius, spacing } from '@/theme';
@@ -22,6 +25,17 @@ export const LOCAL_STATUS: Record<LocalSale['status'], { label: string; danger: 
 export function LocalSaleSheet({ sale, onClose }: { sale: LocalSale; onClose: () => void }) {
   const status = LOCAL_STATUS[sale.status];
   const counted = sale.status === 'synced';
+  // Lack of stock is the only refusal the owner can solve: the sale can then be sent again.
+  const resendable = sale.status === 'rejected' && sale.lastErrorCode === STOCK_INSUFFICIENT;
+  const { resendSale } = useOffline();
+  const [resending, setResending] = useState(false);
+  const [resendError, setResendError] = useState<string | null>(null);
+
+  async function resend() {
+    setResending(true);
+    setResendError(await resendSale(sale.id));
+    setResending(false);
+  }
   return (
     <FormSheet visible title={localSaleTitle(sale)} onClose={onClose}>
       <View style={styles.meta}>
@@ -36,7 +50,7 @@ export function LocalSaleSheet({ sale, onClose }: { sale: LocalSale; onClose: ()
       {sale.status === 'rejected' ? (
         <Notice
           tone="danger"
-          message={`${sale.lastErrorMessage ?? 'Refusée par le serveur.'} Aucune nouvelle tentative automatique : le serveur refuserait de la même façon. La vente reste enregistrée ici, sans modification.`}
+          message={resendable ? sale.lastErrorMessage : `${sale.lastErrorMessage ?? 'Refusée par le serveur.'} Aucune nouvelle tentative automatique : le serveur refuserait de la même façon. La vente reste enregistrée ici, sans modification.`}
         />
       ) : sale.status === 'synced' ? (
         <Notice
@@ -51,6 +65,17 @@ export function LocalSaleSheet({ sale, onClose }: { sale: LocalSale; onClose: ()
           }`}
         />
       )}
+
+      {resendable ? (
+        <View style={styles.resend}>
+          <AppText color="textSecondary">
+            Ajoutez une entrée de stock ou corrigez le stock dans l’onglet Stock, puis renvoyez la vente. Elle garde sa
+            date et son montant, et ne sera enregistrée qu’une seule fois.
+          </AppText>
+          <Notice tone="danger" message={resendError} />
+          <Button label="Renvoyer la vente" icon="refresh" onPress={resend} loading={resending} fullWidth />
+        </View>
+      ) : null}
 
       <View style={styles.items}>
         {sale.items.map((item) => (
@@ -89,6 +114,7 @@ const styles = StyleSheet.create({
   badgeNeutral: { backgroundColor: colors.primarySoft },
   badgeDanger: { backgroundColor: colors.dangerSoft },
   badgeText: { fontWeight: '700' },
+  resend: { gap: spacing.sm },
   items: { gap: spacing.md, paddingBottom: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border },
   itemRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   totalRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },

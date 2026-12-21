@@ -8,6 +8,8 @@ export type NotificationPrefs = {
   /** Master switch. Off until the owner turns it on (the permission is asked then). */
   enabled: boolean;
   sync: boolean;
+  /** Low or out-of-stock products (Phase 14). */
+  stock: boolean;
   pendingReminder: boolean;
   closingReminder: boolean;
   /** Africa/Tunis time of the closing reminder, minutes after midnight (0–1439). */
@@ -17,6 +19,7 @@ export type NotificationPrefs = {
 export const DEFAULT_PREFS: NotificationPrefs = {
   enabled: false,
   sync: true,
+  stock: true,
   pendingReminder: true,
   closingReminder: true,
   closingMinutes: 22 * 60,
@@ -45,6 +48,7 @@ export function parsePrefs(raw: string | null): NotificationPrefs {
   return {
     enabled: bool('enabled'),
     sync: bool('sync'),
+    stock: bool('stock'),
     pendingReminder: bool('pendingReminder'),
     closingReminder: bool('closingReminder'),
     closingMinutes:

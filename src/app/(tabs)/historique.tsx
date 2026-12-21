@@ -273,6 +273,7 @@ export default function HistoryScreen() {
             history.replaceSale(sale);
             setSelected(sale);
             summary.refresh();
+            void offline.refreshStock(); // the cancelled quantities are back in stock
           }}
         />
       ) : null}

@@ -70,6 +70,7 @@ function fakeServer() {
 
   return {
     recordSale,
+    recordMovement: async (m: { id: string }) => ({ id: m.id }), // stock: see stockSync.test.ts
     sales,
     closedDays,
     products,
@@ -108,7 +109,7 @@ describe('synchronisation', () => {
   it('sends pending sales in order and marks them synced only after the server answered', async () => {
     const db = await openTestDb();
     const server = fakeServer();
-    const engine = createSyncEngine({ db, recordSale: server.recordSale, now });
+    const engine = createSyncEngine({ db, recordSale: server.recordSale, recordMovement: server.recordMovement, now });
     const a = await sell(db, [['p1', 1500, 2]]);
     const b = await sell(db, [['p2', 2250, 1], ['p1', 1500, 1]]);
     const c = await sell(db, [['p2', 2250, 4]]);
@@ -129,7 +130,7 @@ describe('synchronisation', () => {
   it('is idempotent: syncing again, or the same sale twice, never creates a duplicate', async () => {
     const db = await openTestDb();
     const server = fakeServer();
-    const engine = createSyncEngine({ db, recordSale: server.recordSale, now });
+    const engine = createSyncEngine({ db, recordSale: server.recordSale, recordMovement: server.recordMovement, now });
     const a = await sell(db, [['p1', 1500, 1]]);
     await engine.sync(OWNER);
     await engine.sync(OWNER);
@@ -148,7 +149,7 @@ describe('synchronisation', () => {
   it('stops on a network failure, keeps the order, and retries later with the same id', async () => {
     const db = await openTestDb();
     const server = fakeServer();
-    const engine = createSyncEngine({ db, recordSale: server.recordSale, now });
+    const engine = createSyncEngine({ db, recordSale: server.recordSale, recordMovement: server.recordMovement, now });
     const a = await sell(db, [['p1', 1500, 1]]);
     const b = await sell(db, [['p2', 2250, 1]]);
     server.failures.push(new TypeError('Failed to fetch'));
@@ -175,7 +176,7 @@ describe('synchronisation', () => {
   it('retries after a timeout without duplicating the sale the server had already recorded', async () => {
     const db = await openTestDb();
     const server = fakeServer();
-    const engine = createSyncEngine({ db, recordSale: server.recordSale, now, timeoutMs: 50 });
+    const engine = createSyncEngine({ db, recordSale: server.recordSale, recordMovement: server.recordMovement, now, timeoutMs: 50 });
     const a = await sell(db, [['p1', 1500, 3]]);
     server.loseNextAnswer();
 
@@ -203,7 +204,7 @@ describe('synchronisation', () => {
 
     const db2 = await openTestDb(file);
     expect(await store.resetInterrupted(db2)).toBe(1);
-    const engine = createSyncEngine({ db: db2, recordSale: server.recordSale, now });
+    const engine = createSyncEngine({ db: db2, recordSale: server.recordSale, recordMovement: server.recordMovement, now });
     expect((await engine.sync(OWNER)).synced).toBe(1);
     expect(server.sales.size).toBe(1);
     expect((await store.getLocalSale(db2, a.id))?.status).toBe('synced');
@@ -214,7 +215,7 @@ describe('synchronisation', () => {
   it('keeps a sale of a closed day as rejected, unchanged, and goes on with the others', async () => {
     const db = await openTestDb();
     const server = fakeServer();
-    const engine = createSyncEngine({ db, recordSale: server.recordSale, now });
+    const engine = createSyncEngine({ db, recordSale: server.recordSale, recordMovement: server.recordMovement, now });
     const yesterday = await sell(db, [['p1', 1500, 2]], new Date('2026-12-10T12:00:00Z'));
     const today = await sell(db, [['p2', 2250, 1]]);
     server.closedDays.add('2026-12-10');
@@ -245,7 +246,7 @@ describe('synchronisation', () => {
   it('rejects a sale with an unknown product or invalid data, keeping it on the device', async () => {
     const db = await openTestDb();
     const server = fakeServer();
-    const engine = createSyncEngine({ db, recordSale: server.recordSale, now });
+    const engine = createSyncEngine({ db, recordSale: server.recordSale, recordMovement: server.recordMovement, now });
     const a = await sell(db, [['p1', 1500, 1]]);
     server.products.delete('p1');
     const b = await sell(db, [['p2', 2250, 1]]);
@@ -260,7 +261,7 @@ describe('synchronisation', () => {
   it('pauses on an expired session without losing or rejecting the sale', async () => {
     const db = await openTestDb();
     const server = fakeServer();
-    const engine = createSyncEngine({ db, recordSale: server.recordSale, now });
+    const engine = createSyncEngine({ db, recordSale: server.recordSale, recordMovement: server.recordMovement, now });
     const a = await sell(db, [['p1', 1500, 1]]);
     await sell(db, [['p2', 2250, 1]]);
     server.failures.push({ code: 'PGRST303', message: 'JWT expired' });
@@ -275,7 +276,7 @@ describe('synchronisation', () => {
   it('only sends the signed-in owner’s sales (owner isolation)', async () => {
     const db = await openTestDb();
     const server = fakeServer();
-    const engine = createSyncEngine({ db, recordSale: server.recordSale, now });
+    const engine = createSyncEngine({ db, recordSale: server.recordSale, recordMovement: server.recordMovement, now });
     await sell(db, [['p1', 1500, 1]], clock, OWNER);
     const other = await sell(db, [['p1', 1500, 1]], clock, OTHER);
     await engine.sync(OWNER);
@@ -294,7 +295,7 @@ describe('synchronisation', () => {
   it('lets the server decide on the date: a device clock in the future is refused, and the offset is measured', async () => {
     const db = await openTestDb();
     const server = fakeServer();
-    const engine = createSyncEngine({ db, recordSale: server.recordSale, now });
+    const engine = createSyncEngine({ db, recordSale: server.recordSale, recordMovement: server.recordMovement, now });
     // Device 2 hours ahead of the server.
     server.setServerClock(() => new Date(clock.getTime() - 2 * 3600_000));
     const ahead = await sell(db, [['p1', 1500, 1]]);
@@ -312,7 +313,7 @@ describe('synchronisation', () => {
   it('handles many sales in order', async () => {
     const db = await openTestDb();
     const server = fakeServer();
-    const engine = createSyncEngine({ db, recordSale: server.recordSale, now });
+    const engine = createSyncEngine({ db, recordSale: server.recordSale, recordMovement: server.recordMovement, now });
     const made = [];
     for (let i = 0; i < 40; i++) made.push(await sell(db, [['p1', 1500, (i % 5) + 1]]));
     expect((await engine.sync(OWNER)).synced).toBe(40);

@@ -3,7 +3,8 @@
  * once, in its own transaction; a new version only appends a migration.
  *
  * Stored: a copy of the owner's categories and products (read-only cache) and
- * the sales made on this device with their lines and synchronisation state.
+ * the sales made on this device with their lines and synchronisation state;
+ * since Phase 14 also a copy of the stock and the stock movements made here.
  * Never stored: passwords, access or refresh tokens, keys, e-mail addresses.
  * Money is in integer millimes (SQLite INTEGER is 64-bit).
  */
@@ -76,6 +77,50 @@ export const MIGRATIONS: readonly string[] = [
     UNIQUE (sale_id, line_no),
     UNIQUE (sale_id, product_id)
   );
+  `,
+  // Version 2 (Phase 14): copy of the server's stock and stock movements made on this device
+  `
+  CREATE TABLE cached_stock (
+    owner_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    is_active INTEGER NOT NULL CHECK (is_active IN (0, 1)),
+    tracking INTEGER NOT NULL CHECK (tracking IN (0, 1)),
+    unit TEXT NOT NULL,
+    quantity_milli INTEGER NOT NULL CHECK (quantity_milli >= 0),
+    min_milli INTEGER NOT NULL CHECK (min_milli >= 0),
+    per_sale_milli INTEGER NOT NULL CHECK (per_sale_milli > 0),
+    purchase_price_millimes INTEGER,
+    PRIMARY KEY (owner_id, product_id)
+  );
+
+  CREATE TABLE stock_cache_info (
+    owner_id TEXT PRIMARY KEY,
+    requested_at TEXT NOT NULL
+  );
+
+  CREATE TABLE local_stock_movements (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    seq INTEGER NOT NULL UNIQUE,
+    product_id TEXT NOT NULL,
+    product_name TEXT NOT NULL,
+    type TEXT NOT NULL CHECK (type IN ('entry', 'exit', 'correction')),
+    unit TEXT NOT NULL,
+    quantity_milli INTEGER NOT NULL CHECK (quantity_milli > 0 OR (type = 'correction' AND quantity_milli = 0)),
+    expected_milli INTEGER CHECK ((type = 'correction') = (expected_milli IS NOT NULL)),
+    reason TEXT,
+    occurred_at TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'syncing', 'synced', 'rejected', 'dismissed')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_attempt_at TEXT,
+    next_attempt_at TEXT,
+    last_error_code TEXT,
+    last_error_message TEXT,
+    synced_at TEXT
+  );
+  CREATE INDEX local_stock_movements_queue_idx ON local_stock_movements (owner_id, status, seq);
   `,
 ];
 

@@ -24,6 +24,7 @@ import {
   type Cart,
 } from '@/lib/sales/cart';
 import { itemCountLabel, saleRecordedMessage } from '@/lib/sales/messages';
+import { shortageMessage } from '@/lib/stock/stock';
 import { colors, spacing } from '@/theme';
 
 const MAX_CONTENT_WIDTH = 960;
@@ -45,15 +46,28 @@ export default function SaleScreen() {
 
   // New or edited products appear when the owner comes back to this tab.
   const { refresh } = catalog;
+  const { stock, refreshStock } = offline;
   useFocusEffect(
     useCallback(() => {
       refresh();
-    }, [refresh]),
+      void refreshStock();
+    }, [refresh, refreshStock]),
   );
 
   // The cart always follows the latest catalog (current names and prices;
   // products deleted or deactivated meanwhile are dropped).
   const { cart, removed } = useMemo(() => syncCartWithProducts(rawCart, catalog.products), [rawCart, catalog.products]);
+
+  // Tracked products are limited to the stock known on this device (Phase 14).
+  const stockByProduct = useMemo(() => new Map(stock.items.map((i) => [i.productId, i])), [stock.items]);
+  const shortage = shortageMessage(cart, stock.items);
+
+  /** A cart above the known stock is not accepted; the copy may be old, so the latest is requested. */
+  function shortageOf(next: Cart): string | null {
+    const message = shortageMessage(next, stock.items);
+    if (message) void refreshStock();
+    return message;
+  }
 
   const activeProducts = useMemo(() => catalog.products.filter((p) => p.is_active), [catalog.products]);
   const categoriesWithProducts = useMemo(
@@ -85,6 +99,11 @@ export default function SaleScreen() {
     if (!product) return;
     const result = addProduct(cart, product);
     setSuccess(null);
+    const missing = shortageOf(result.cart.filter((l) => l.productId === productId));
+    if (missing) {
+      setNotice(missing);
+      return;
+    }
     setNotice(result.error);
     updateCart(result.cart);
   }
@@ -191,6 +210,7 @@ export default function SaleScreen() {
                   product={p}
                   width={tileWidth}
                   quantityInCart={quantityInCart(cart, p.id)}
+                  stock={stockByProduct.get(p.id)}
                   onPress={() => add(p.id)}
                 />
               ))}
@@ -234,8 +254,13 @@ export default function SaleScreen() {
           cart={cart}
           submitting={submitting}
           error={checkoutError}
+          shortage={shortage}
           onClose={() => setSheetOpen(false)}
-          onChangeQuantity={(id, q) => updateCart(setQuantity(cart, id, q))}
+          onChangeQuantity={(id, q) => {
+            const next = setQuantity(cart, id, q);
+            shortageOf(next);
+            updateCart(next);
+          }}
           onRemove={(id) => updateCart(removeLine(cart, id))}
           onClear={() => {
             updateCart(EMPTY_CART);

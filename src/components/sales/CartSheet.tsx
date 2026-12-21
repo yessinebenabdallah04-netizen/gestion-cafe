@@ -16,6 +16,8 @@ type CartSheetProps = {
   submitting: boolean;
   /** Error from the last recording attempt (shown on the confirmation step). */
   error: string | null;
+  /** French explanation when the sale needs more than the known stock: it cannot be confirmed. */
+  shortage: string | null;
   onClose: () => void;
   onChangeQuantity: (productId: string, quantity: number) => void;
   onRemove: (productId: string) => void;
@@ -31,6 +33,7 @@ export function CartSheet({
   cart,
   submitting,
   error,
+  shortage,
   onClose,
   onChangeQuantity,
   onRemove,
@@ -59,12 +62,13 @@ export function CartSheet({
           ))}
         </View>
         <TotalRow total={total} large />
-        <Notice tone="danger" message={error} />
+        <Notice tone="danger" message={error ?? shortage} />
         <Button
           label={error ? 'Réessayer l’enregistrement' : 'Confirmer et enregistrer'}
           icon="checkmark-circle"
           onPress={onConfirm}
           loading={submitting}
+          disabled={shortage !== null}
           fullWidth
         />
         <Button
@@ -115,7 +119,14 @@ export function CartSheet({
             </View>
           ))}
           <TotalRow total={total} large />
-          <Button label="Valider la vente" icon="arrow-forward" onPress={() => setStep('confirm')} fullWidth />
+          <Notice tone="danger" message={shortage} />
+          <Button
+            label="Valider la vente"
+            icon="arrow-forward"
+            onPress={() => setStep('confirm')}
+            disabled={shortage !== null}
+            fullWidth
+          />
           {confirmClear ? (
             <View style={styles.clearBox}>
               <AppText>Retirer tous les produits de la vente ?</AppText>
