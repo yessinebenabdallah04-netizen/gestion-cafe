@@ -24,24 +24,49 @@ export async function nextSeq(tx: SqlTx): Promise<number> {
   return row?.n ?? 1;
 }
 
+/**
+ * Next value of this device's event counter: the start of a stock download, or
+ * the server's confirmation of an operation. It tells which came first without
+ * the device clock, which can be wrong or be changed at any time.
+ */
+export async function nextOrder(tx: SqlTx): Promise<number> {
+  await tx.run(
+    `INSERT INTO meta (key, value) VALUES ('stock_order', '1')
+     ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`,
+  );
+  const row = await tx.first<{ value: string }>("SELECT value FROM meta WHERE key = 'stock_order'");
+  return Number(row?.value);
+}
+
 // ---- copy of the server's stock ------------------------------------------------------
 
+/** To call before requesting the stock; the result goes to saveStock. */
+export function beginStockDownload(db: SqlDb): Promise<number> {
+  return db.transaction(nextOrder);
+}
+
 /**
- * Replaces the owner's stock copy. `requestedAt` is taken before the request:
- * anything synchronised later may not be in the answer. An answer older than
- * the copy already stored is ignored.
+ * Replaces the owner's stock copy with the answer to the download started at
+ * `order`. The answer is ignored when a later download is already stored, or
+ * when an operation of this device was confirmed meanwhile: nobody can tell
+ * whether the answer includes it. The previous copy plus that operation stays
+ * right, and each confirmation is followed by a new download.
  */
-export async function saveStock(db: SqlDb, ownerId: string, rows: readonly StockRow[], requestedAt: Date): Promise<void> {
+export async function saveStock(db: SqlDb, ownerId: string, rows: readonly StockRow[], order: number, now: Date): Promise<void> {
   for (const r of rows) {
     const numbers = [r.quantity_milli, r.min_milli, r.per_sale_milli, r.purchase_price_millimes ?? 0];
     if (!r.product_id || !r.name || !isStockUnit(r.unit) || !numbers.every((n) => Number.isSafeInteger(n) && n >= 0)) {
       throw new LocalMovementError('Stock invalide');
     }
   }
-  const at = requestedAt.toISOString();
   await db.transaction(async (tx) => {
-    const info = await tx.first<{ requested_at: string }>('SELECT requested_at FROM stock_cache_info WHERE owner_id = ?', [ownerId]);
-    if (info && info.requested_at > at) return;
+    const later = await tx.first(
+      `SELECT 1 FROM stock_cache_info WHERE owner_id = ? AND request_order > ?
+       UNION ALL SELECT 1 FROM local_sales WHERE owner_id = ? AND synced_order > ?
+       UNION ALL SELECT 1 FROM local_stock_movements WHERE owner_id = ? AND synced_order > ?`,
+      [ownerId, order, ownerId, order, ownerId, order],
+    );
+    if (later) return;
     await tx.run('DELETE FROM cached_stock WHERE owner_id = ?', [ownerId]);
     for (const r of rows) {
       await tx.run(
@@ -51,8 +76,9 @@ export async function saveStock(db: SqlDb, ownerId: string, rows: readonly Stock
       );
     }
     await tx.run(
-      'INSERT INTO stock_cache_info (owner_id, requested_at) VALUES (?, ?) ON CONFLICT (owner_id) DO UPDATE SET requested_at = excluded.requested_at',
-      [ownerId, at],
+      `INSERT INTO stock_cache_info (owner_id, requested_at, request_order) VALUES (?, ?, ?)
+       ON CONFLICT (owner_id) DO UPDATE SET requested_at = excluded.requested_at, request_order = excluded.request_order`,
+      [ownerId, now.toISOString(), order],
     );
   });
 }
@@ -61,7 +87,10 @@ export type LocalStock = { items: StockItem[]; updatedAt: string };
 
 /** The owner's stock with this device's waiting operations applied, or null if it was never downloaded. */
 export async function loadStock(db: SqlTx, ownerId: string): Promise<LocalStock | null> {
-  const info = await db.first<{ requested_at: string }>('SELECT requested_at FROM stock_cache_info WHERE owner_id = ?', [ownerId]);
+  const info = await db.first<{ requested_at: string; request_order: number }>(
+    'SELECT requested_at, request_order FROM stock_cache_info WHERE owner_id = ?',
+    [ownerId],
+  );
   if (!info) return null;
   const rows = await db.all<{
     product_id: string;
@@ -89,15 +118,15 @@ export async function loadStock(db: SqlTx, ownerId: string): Promise<LocalStock 
     }),
   );
 
-  // Not in the copy: still waiting, or synchronised after the copy was requested.
-  const waiting = `owner_id = ? AND (status IN ('pending', 'syncing') OR (status = 'synced' AND synced_at >= ?))`;
+  // Not in the copy: still waiting, or confirmed by the server after the copy was requested.
+  const waiting = `owner_id = ? AND (status IN ('pending', 'syncing') OR (status = 'synced' AND synced_order > ?))`;
   const lines = await db.all<{ seq: number; product_id: string; quantity: number }>(
     `SELECT s.seq, i.product_id, i.quantity FROM local_sales s JOIN local_sale_items i ON i.sale_id = s.id WHERE ${waiting}`,
-    [ownerId, info.requested_at],
+    [ownerId, info.request_order],
   );
   const movements = await db.all<{ seq: number; type: ManualMovementType; product_id: string; quantity_milli: number }>(
     `SELECT seq, type, product_id, quantity_milli FROM local_stock_movements WHERE ${waiting}`,
-    [ownerId, info.requested_at],
+    [ownerId, info.request_order],
   );
   const operations: { seq: number; op: StockOperation }[] = [
     ...lines.map((l) => ({
@@ -274,11 +303,14 @@ export async function markMovementSyncing(db: SqlDb, id: string, now: Date): Pro
 }
 
 export async function markMovementSynced(db: SqlDb, id: string, now: Date): Promise<void> {
-  await db.run(
-    `UPDATE local_stock_movements SET status = 'synced', synced_at = ?, next_attempt_at = NULL, last_error_code = NULL, last_error_message = NULL
-     WHERE id = ?`,
-    [now.toISOString(), id],
-  );
+  await db.transaction(async (tx) => {
+    await tx.run(
+      `UPDATE local_stock_movements SET status = 'synced', synced_at = ?, synced_order = ?, next_attempt_at = NULL, last_error_code = NULL,
+         last_error_message = NULL
+       WHERE id = ?`,
+      [now.toISOString(), await nextOrder(tx), id],
+    );
+  });
 }
 
 /** Retry later (`rejected` false), or refused by the server and kept with its reason. */

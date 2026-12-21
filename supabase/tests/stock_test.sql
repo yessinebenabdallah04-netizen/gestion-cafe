@@ -179,6 +179,19 @@ select pg_temp.expect_eq((select unit || ':' || quantity_milli from product_stoc
 select cancel_sale(pg_temp.sid(7), null);
 select pg_temp.expect_eq(pg_temp.qty(1), 2000::bigint, 'one piece is not given back as one box');
 select pg_temp.expect_eq((select reason from stock_movements where sale_id = pg_temp.sid(7) and type = 'sale_cancel'), 'Unité changée depuis la vente : stock à vérifier', 'but the trace asks for a check');
+-- Same unit again, but counted anew in between: the old quantity is not added to the new count.
+select pg_temp.sell(20, '2026-12-15T11:40:00Z', array[[1, 1]]);
+select pg_temp.expect_eq(pg_temp.qty(1), 1000::bigint, 'one box sold');
+select configure_stock(jsonb_build_object('id', pg_temp.mid(21), 'product_id', pg_temp.pid(1), 'tracking', true, 'unit', 'piece', 'quantity_milli', 50000));
+select configure_stock(jsonb_build_object('id', pg_temp.mid(22), 'product_id', pg_temp.pid(1), 'tracking', true, 'unit', 'box', 'min_milli', 1000, 'quantity_milli', 2000));
+select cancel_sale(pg_temp.sid(20), null);
+select pg_temp.expect_eq(pg_temp.qty(1), 2000::bigint, 'unit changed and changed back: the new count is kept');
+select cancel_sale(pg_temp.sid(20), null);
+select pg_temp.expect_eq((select count(*) || ':' || sum(quantity_milli) from stock_movements where sale_id = pg_temp.sid(20) and type = 'sale_cancel'), '1:0', 'one trace without quantity, also when cancelled twice');
+select pg_temp.expect_eq((select status from sales where id = pg_temp.sid(20)), 'cancelled', 'the sale itself is cancelled');
+select pg_temp.sell(21, '2026-12-15T11:50:00Z', array[[1, 1]]);
+select cancel_sale(pg_temp.sid(21), null);
+select pg_temp.expect_eq(pg_temp.qty(1), 2000::bigint, 'a sale made after the last unit change is given back');
 
 -- 10. The journal always explains the quantity.
 select pg_temp.expect_eq((select bool_and(s.quantity_milli = (select sum(m.quantity_milli) from stock_movements m where m.product_id = s.product_id)) from product_stock s), true, 'quantity = sum of the movements, for every product');

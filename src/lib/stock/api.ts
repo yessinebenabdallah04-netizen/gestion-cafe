@@ -15,11 +15,38 @@ const MOVEMENT_COLUMNS =
 
 export const MOVEMENTS_PAGE_SIZE = 50;
 
+/** React Native sets no limit of its own: without this, a stalled connection would never answer. */
+export const STOCK_TIMEOUT_MS = 10_000;
+
+/** Reported like a lost connection (isNetworkError). */
+class StockTimeoutError extends Error {
+  name = 'AbortError';
+}
+
+/** Runs a request, and gives up (cancelling it) after STOCK_TIMEOUT_MS. */
+async function limited<T>(request: (signal: AbortSignal) => PromiseLike<T>): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new StockTimeoutError('Délai dépassé'));
+      controller.abort();
+    }, STOCK_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([request(controller.signal), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Stock row with the product's current name. */
 export type StockRow = ProductStock & { name: string; is_active: boolean };
 
 export async function fetchStock(): Promise<StockRow[]> {
-  const { data, error } = await requireSupabase().from('product_stock').select(`${STOCK_COLUMNS}, products(name, is_active)`);
+  const { data, error } = await limited((signal) =>
+    requireSupabase().from('product_stock').select(`${STOCK_COLUMNS}, products(name, is_active)`).abortSignal(signal),
+  );
   if (error) throw error;
   type Embedded = ProductStock & { products: { name: string; is_active: boolean } };
   return (data as unknown as Embedded[]).map(({ products, ...row }) => ({ ...row, ...products }));
@@ -27,15 +54,19 @@ export async function fetchStock(): Promise<StockRow[]> {
 
 /** Starts or updates the tracking of a product. `id` makes a retry harmless. */
 export async function saveStockSettings(id: string, productId: string, values: SettingsValues): Promise<void> {
-  const { error } = await requireSupabase().rpc('configure_stock', {
-    p: { id, product_id: productId, tracking: true, ...values },
-  });
+  const { error } = await limited((signal) =>
+    requireSupabase()
+      .rpc('configure_stock', { p: { id, product_id: productId, tracking: true, ...values } })
+      .abortSignal(signal),
+  );
   if (error) throw error;
 }
 
 /** Pauses the tracking: settings, quantity and history are kept. */
 export async function stopTracking(id: string, productId: string): Promise<void> {
-  const { error } = await requireSupabase().rpc('configure_stock', { p: { id, product_id: productId, tracking: false } });
+  const { error } = await limited((signal) =>
+    requireSupabase().rpc('configure_stock', { p: { id, product_id: productId, tracking: false } }).abortSignal(signal),
+  );
   if (error) throw error;
 }
 
@@ -53,6 +84,7 @@ export type MovementPayload = {
   device_id: string;
 };
 
+/** Called by the synchronisation engine, which has its own time limit (sync.ts). */
 export async function recordMovement(payload: MovementPayload): Promise<StockMovement> {
   const { data, error } = await requireSupabase().rpc('record_stock_movement', { p: payload });
   if (error) throw error;
@@ -65,10 +97,12 @@ export async function fetchMovements(
   before: number | null = null,
   limit = MOVEMENTS_PAGE_SIZE,
 ): Promise<StockMovement[]> {
-  let query = requireSupabase().from('stock_movements').select(MOVEMENT_COLUMNS);
-  if (productId) query = query.eq('product_id', productId);
-  if (before !== null) query = query.lt('seq', before);
-  const { data, error } = await query.order('seq', { ascending: false }).limit(limit);
+  const { data, error } = await limited((signal) => {
+    let query = requireSupabase().from('stock_movements').select(MOVEMENT_COLUMNS);
+    if (productId) query = query.eq('product_id', productId);
+    if (before !== null) query = query.lt('seq', before);
+    return query.order('seq', { ascending: false }).limit(limit).abortSignal(signal);
+  });
   if (error) throw error;
   return data as StockMovement[];
 }
@@ -77,7 +111,9 @@ export type Consumption = { product_id: string; product_name: string; unit: Stoc
 
 /** Stock used by the validated sales of a period (business dates included). */
 export async function fetchConsumption(from: BusinessDate, to: BusinessDate): Promise<Consumption[]> {
-  const { data, error } = await requireSupabase().rpc('stock_consumption', { p_from: from, p_to: to });
+  const { data, error } = await limited((signal) =>
+    requireSupabase().rpc('stock_consumption', { p_from: from, p_to: to }).abortSignal(signal),
+  );
   if (error) throw error;
   return data as Consumption[];
 }

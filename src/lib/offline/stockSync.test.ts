@@ -18,7 +18,6 @@ import * as store from './store';
 import { createSyncEngine, type ServerSale } from './sync';
 import { openTestDb, type TestDb } from './testDb';
 
-
 const OWNER = 'owner-1';
 let clock = new Date('2026-12-15T10:00:00Z');
 const now = () => clock;
@@ -116,9 +115,15 @@ async function setup(rows: StockRow[]) {
   const db = await openTestDb();
   const server = fakeServer(rows);
   const engine = createSyncEngine({ db, recordSale: server.recordSale, recordMovement: server.recordMovement, now, timeoutMs: 50 });
-  const download = () => stockStore.saveStock(db, OWNER, server.rows(), tick());
+  const download = async () => save(db, server.rows());
   await download();
   return { db, server, engine, download, sync: (manual = true) => (tick(), engine.sync(OWNER, { manual })) };
+}
+
+/** A complete download: started, answered, stored. */
+async function save(db: TestDb, rows: StockRow[]) {
+  const order = await stockStore.beginStockDownload(db);
+  await stockStore.saveStock(db, OWNER, rows, order, tick());
 }
 
 function sell(db: TestDb, lines: [string, number][]) {
@@ -174,16 +179,53 @@ describe('stock known on the device', () => {
 
   it('ignores a download that started before the one already stored', async () => {
     const { db } = await setup([row('eau', 10)]);
-    const slowRequest = tick();
-    await stockStore.saveStock(db, OWNER, [row('eau', 4)], tick());
-    await stockStore.saveStock(db, OWNER, [row('eau', 10)], slowRequest);
+    const slowRequest = await stockStore.beginStockDownload(db);
+    await save(db, [row('eau', 4)]);
+    await stockStore.saveStock(db, OWNER, [row('eau', 10)], slowRequest, tick());
     expect(await quantity(db, 'eau')).toBe(4);
+  });
+
+  it('accepts the latest copy after a clock that was ahead is corrected', async () => {
+    const { db } = await setup([row('eau', 10)]);
+    clock = new Date('2026-12-25T10:00:00Z'); // four days ahead
+    await save(db, [row('eau', 9)]);
+    clock = new Date('2026-12-15T11:00:00Z');
+    await save(db, [row('eau', 3)]);
+    expect(await quantity(db, 'eau')).toBe(3);
+  });
+
+  it.each([
+    ['back', '2026-12-10T10:00:00Z'],
+    ['forward', '2026-12-30T10:00:00Z'],
+  ])('counts each operation once when the clock jumps %s around the synchronisation', async (_, jump) => {
+    const { db, server, download, sync } = await setup([row('eau', 10)]);
+    await sell(db, [['eau', 4]]);
+    clock = new Date(jump);
+    await move(db, 'eau', 'entry', 1);
+    await sync();
+    expect(server.quantity('eau')).toBe(7);
+    expect(await quantity(db, 'eau')).toBe(7); // old copy plus both operations
+    clock = new Date('2026-12-15T10:30:00Z');
+    await download();
+    expect(await quantity(db, 'eau')).toBe(7); // new copy, which includes them
+    expect(server.journal.map((j) => j.type)).toEqual(['sale', 'entry']); // sent in the order they were made
+  });
+
+  it('does not count an operation twice when it is confirmed during a download', async () => {
+    const { db, server, download, sync } = await setup([row('eau', 10)]);
+    await sell(db, [['eau', 4]]);
+    const order = await stockStore.beginStockDownload(db);
+    await sync();
+    await stockStore.saveStock(db, OWNER, server.rows(), order, tick()); // this answer already includes the sale
+    expect(await quantity(db, 'eau')).toBe(6);
+    await download();
+    expect(await quantity(db, 'eau')).toBe(6);
   });
 
   it('keeps owners apart and refuses an invalid copy', async () => {
     const { db } = await setup([row('eau', 10)]);
     expect(await stockStore.loadStock(db, 'owner-2')).toBeNull();
-    await expect(stockStore.saveStock(db, OWNER, [row('eau', -1)], tick())).rejects.toThrow('Stock invalide');
+    await expect(save(db, [row('eau', -1)])).rejects.toThrow('Stock invalide');
     expect(await quantity(db, 'eau')).toBe(10);
   });
 });
@@ -339,21 +381,39 @@ describe('recording a movement', () => {
 });
 
 describe('local database upgrade', () => {
+  const wrap = (native: DatabaseSync) =>
+    createSqlDb({
+      exec: async (sql) => native.exec(sql),
+      run: async (sql, params: readonly SqlValue[] = []) => ({ changes: Number(native.prepare(sql).run(...params).changes) }),
+      all: async <T>(sql: string, params: readonly SqlValue[] = []) => native.prepare(sql).all(...params) as T[],
+    });
+
   it('adds the stock tables to a Phase 10 database and keeps its waiting sales', async () => {
     const native = new DatabaseSync(':memory:');
     native.exec(MIGRATIONS[0]);
     native.exec('PRAGMA user_version = 1');
     native.exec(`INSERT INTO local_sales (id, owner_id, device_id, seq, sold_at, business_date, total_millimes, item_count, status, created_at)
       VALUES ('old', '${OWNER}', 'dev-1', 41, '2026-12-14T10:00:00Z', '2026-12-14', 1000, 1, 'pending', '2026-12-14T10:00:00Z')`);
-    const db = createSqlDb({
-      exec: async (sql) => native.exec(sql),
-      run: async (sql, params: readonly SqlValue[] = []) => ({ changes: Number(native.prepare(sql).run(...params).changes) }),
-      all: async <T>(sql: string, params: readonly SqlValue[] = []) => native.prepare(sql).all(...params) as T[],
-    });
+    const db = wrap(native);
     await migrate(db);
     expect((await store.salesToSync(db, OWNER)).map((s) => s.id)).toEqual(['old']);
     expect(await stockStore.loadStock(db, OWNER)).toBeNull();
-    await stockStore.saveStock(db, OWNER, [row('eau', 3)], tick());
+    await save(db as TestDb, [row('eau', 3)]);
     expect((await move(db as TestDb, 'eau', 'entry', 1)).seq).toBe(42); // after the waiting sale
+  });
+
+  it('drops a stock copy ordered by the clock, and keeps the waiting movements', async () => {
+    const native = new DatabaseSync(':memory:');
+    native.exec(MIGRATIONS[0] + MIGRATIONS[1]);
+    native.exec('PRAGMA user_version = 2');
+    native.exec(`INSERT INTO stock_cache_info (owner_id, requested_at) VALUES ('${OWNER}', '2030-01-01T00:00:00Z');
+      INSERT INTO local_stock_movements (id, owner_id, device_id, seq, product_id, product_name, type, unit, quantity_milli, occurred_at, status)
+      VALUES ('waiting', '${OWNER}', 'dev-1', 7, 'eau', 'Eau', 'entry', 'bottle', 2000, '2026-12-14T10:00:00Z', 'pending')`);
+    const db = wrap(native);
+    await migrate(db);
+    expect(await stockStore.loadStock(db, OWNER)).toBeNull();
+    await save(db as TestDb, [row('eau', 3)]);
+    expect(await quantity(db as TestDb, 'eau')).toBe(5);
+    expect((await stockStore.movementsToSync(db, OWNER)).map((m) => m.id)).toEqual(['waiting']);
   });
 });

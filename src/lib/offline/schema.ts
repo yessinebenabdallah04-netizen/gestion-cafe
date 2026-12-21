@@ -122,6 +122,15 @@ export const MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX local_stock_movements_queue_idx ON local_stock_movements (owner_id, status, seq);
   `,
+  // Version 3 (Phase 14 review): stock copies and confirmed operations are ordered by a counter,
+  // not by the device clock. Copies ordered by the clock are dropped and downloaded again.
+  `
+  ALTER TABLE local_sales ADD COLUMN synced_order INTEGER;
+  ALTER TABLE local_stock_movements ADD COLUMN synced_order INTEGER;
+  ALTER TABLE stock_cache_info ADD COLUMN request_order INTEGER NOT NULL DEFAULT 0;
+  DELETE FROM cached_stock;
+  DELETE FROM stock_cache_info;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

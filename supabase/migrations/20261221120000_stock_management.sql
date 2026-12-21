@@ -20,6 +20,9 @@
 -- * Refusals about stock use errcode P0001 with a French message (understood
 --   by app versions older than Phase 14 too) and a hint for the app:
 --   stock_insufficient, stock_conflict, stock_unit, stock_untracked.
+-- * One transaction: everything below is applied, or nothing is.
+
+begin;
 
 -- ---------------------------------------------------------------------------
 -- Tables
@@ -554,8 +557,9 @@ $$;
 -- cancel_sale: same rules as before (Phase 8). Added: what the sale deducted
 -- (its own movements, not today's settings) goes back into the stock, in the
 -- same transaction. A sale made before tracking has no movement: nothing is
--- given back. If the unit changed since, the quantity no longer has a meaning
--- in the new unit: a zero movement keeps the trace and asks for a check.
+-- given back. If the unit changed since the sale, even if it was changed back,
+-- the stock was counted again in between: the old quantity has no meaning any
+-- more. A zero movement keeps the trace and asks for a check.
 -- ---------------------------------------------------------------------------
 
 create or replace function public.cancel_sale(p_sale_id uuid, p_reason text default null, p_cancelled_at timestamptz default null)
@@ -591,7 +595,13 @@ begin
   returning * into v_sale;
 
   for v_line in
-    select m.product_id, -m.quantity_milli as used, m.unit = st.unit as same_unit
+    select m.product_id, -m.quantity_milli as used,
+           -- Each unit change starts a new count with an "initial" movement.
+           m.unit = st.unit and not exists (
+             select 1 from public.stock_movements later
+             where later.owner_id = v_owner and later.product_id = m.product_id
+               and later.type = 'initial' and later.seq > m.seq
+           ) as same_unit
     from public.stock_movements m
     join public.product_stock st on st.product_id = m.product_id
     where m.sale_id = p_sale_id and m.owner_id = v_owner and m.type = 'sale'
@@ -644,3 +654,5 @@ grant execute on function public.record_stock_movement(jsonb) to authenticated;
 grant execute on function public.record_sale(jsonb) to authenticated;
 grant execute on function public.cancel_sale(uuid, text, timestamptz) to authenticated;
 grant execute on function public.stock_consumption(date, date) to authenticated;
+
+commit;

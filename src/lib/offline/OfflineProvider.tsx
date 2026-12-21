@@ -215,9 +215,9 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
 
   const refreshStock = useCallback(async () => {
     if (!db || !ownerId || !onlineRef.current) return;
-    const requestedAt = new Date();
     try {
-      await stockStore.saveStock(db, ownerId, await stockApi.fetchStock(), requestedAt);
+      const order = await stockStore.beginStockDownload(db);
+      await stockStore.saveStock(db, ownerId, await stockApi.fetchStock(), order, new Date());
       setStockError(null);
     } catch (error) {
       setStockError(stockErrorMessage(error)); // the previous copy stays in use
@@ -242,8 +242,10 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
           setClockOffsetMs(result.clockOffsetMs);
         }
         // The server's stock moved, or refused an operation because it had moved: get the real figures.
+        // Not awaited: the sale or movement is already decided, and its confirmation must not depend
+        // on this download. Until it ends, the stock shown is the previous copy plus these operations.
         const done = result.synced + result.movementsSynced;
-        if (done + result.rejected + result.movementsRejected > 0) await refreshStock();
+        if (done + result.rejected + result.movementsRejected > 0) void refreshStock().catch(() => undefined);
         if (done > 0) setSyncVersion((v) => v + 1);
       } catch {
         setLastFailure({
@@ -277,7 +279,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     };
   }, [runSync, refreshStock]);
 
-  const recordSale = useCallback(
+  const saveAndSendSale = useCallback(
     async (cart: Cart): Promise<RecordResult> => {
       const invalid = validateCart(cart);
       if (invalid) return { ok: false, message: invalid };
@@ -327,6 +329,20 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       return { ok: true, state: 'pending', sale: saved };
     },
     [db, ownerId, deviceId, dbError, refreshStock, reloadLocal, runSync],
+  );
+
+  // The same cart confirmed again while it is being recorded (double tap) is the same sale.
+  const recording = useRef<{ cart: Cart; result: Promise<RecordResult> } | null>(null);
+  const recordSale = useCallback(
+    (cart: Cart): Promise<RecordResult> => {
+      if (recording.current?.cart === cart) return recording.current.result;
+      const result = saveAndSendSale(cart).finally(() => {
+        if (recording.current?.result === result) recording.current = null;
+      });
+      recording.current = { cart, result };
+      return result;
+    },
+    [saveAndSendSale],
   );
 
   const resendSale = useCallback(

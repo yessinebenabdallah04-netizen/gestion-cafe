@@ -11,7 +11,7 @@ import type { Category, Product } from '@/types/models';
 
 import { STOCK_INSUFFICIENT } from './classify';
 import type { SqlDb, SqlTx } from './sqlDb';
-import { loadStock, nextSeq } from './stockStore';
+import { loadStock, nextOrder, nextSeq } from './stockStore';
 
 export const MAX_PRICE_MILLIMES = 10_000_000;
 
@@ -398,12 +398,14 @@ export async function markSynced(
   server: { sale_number: number; business_date: string; total_millimes: number },
   now: Date,
 ): Promise<void> {
-  await db.run(
-    `UPDATE local_sales SET status = 'synced', synced_at = ?, next_attempt_at = NULL, last_error_code = NULL,
-       last_error_message = NULL, server_sale_number = ?, server_business_date = ?, server_total_millimes = ?
-     WHERE id = ?`,
-    [now.toISOString(), server.sale_number, server.business_date, server.total_millimes, id],
-  );
+  await db.transaction(async (tx) => {
+    await tx.run(
+      `UPDATE local_sales SET status = 'synced', synced_at = ?, synced_order = ?, next_attempt_at = NULL, last_error_code = NULL,
+         last_error_message = NULL, server_sale_number = ?, server_business_date = ?, server_total_millimes = ?
+       WHERE id = ?`,
+      [now.toISOString(), await nextOrder(tx), server.sale_number, server.business_date, server.total_millimes, id],
+    );
+  });
 }
 
 export async function markRetry(
