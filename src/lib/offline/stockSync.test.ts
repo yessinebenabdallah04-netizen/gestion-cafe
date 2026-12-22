@@ -8,7 +8,7 @@
 import { DatabaseSync } from 'node:sqlite';
 
 import type { MovementPayload, StockRow } from '@/lib/stock/api';
-import type { ManualMovementType } from '@/lib/stock/validation';
+import type { ManualMovementType, Purchase } from '@/lib/stock/validation';
 
 import { STOCK_INSUFFICIENT } from './classify';
 import { migrate, MIGRATIONS } from './schema';
@@ -43,6 +43,7 @@ function fakeServer(rows: StockRow[]) {
   const sales = new Map<string, ServerSale>();
   const journal: { id: string; type: string; product: string; change: number }[] = [];
   const received: string[] = [];
+  const payloads: MovementPayload[] = [];
   const failures: unknown[] = [];
   let loseAnswer = false;
 
@@ -80,6 +81,7 @@ function fakeServer(rows: StockRow[]) {
   }
   async function recordMovement(m: MovementPayload): Promise<{ id: string }> {
     received.push(m.id);
+    payloads.push(m);
     const failure = failures.shift();
     if (failure) throw failure;
     if (journal.some((j) => j.id === m.id)) return { id: m.id };
@@ -102,6 +104,7 @@ function fakeServer(rows: StockRow[]) {
     sales,
     journal,
     received,
+    payloads,
     failures,
     loseNextAnswer: () => (loseAnswer = true),
     rows: () => [...stock.values()].map((r) => ({ ...r })),
@@ -143,7 +146,7 @@ function sell(db: TestDb, lines: [string, number][]) {
 const known = async (db: TestDb, id: string) => (await stockStore.loadStock(db, OWNER))!.items.find((i) => i.productId === id)!;
 const quantity = async (db: TestDb, id: string) => (await known(db, id)).quantityMilli / 1000;
 
-async function move(db: TestDb, productId: string, type: ManualMovementType, amount: number, seen?: number) {
+async function move(db: TestDb, productId: string, type: ManualMovementType, amount: number, seen?: number, purchase?: Purchase) {
   const item = await known(db, productId);
   tick();
   return stockStore.enqueueMovement(db, {
@@ -151,7 +154,7 @@ async function move(db: TestDb, productId: string, type: ManualMovementType, amo
     ownerId: OWNER,
     deviceId: 'dev-1',
     productId,
-    values: { type, quantityMilli: amount * 1000, reason: 'Test' },
+    values: { type, quantityMilli: amount * 1000, reason: 'Test', purchase },
     seen: { unit: item.unit, quantityMilli: seen === undefined ? item.quantityMilli : seen * 1000 },
     now: clock,
   });
@@ -380,6 +383,47 @@ describe('recording a movement', () => {
   });
 });
 
+describe('purchases (Phase 15.1)', () => {
+  const bought = (over: Partial<Purchase> = {}): Purchase => ({ cost: { unitMillimes: 800 }, date: '2026-12-14', reference: 'BL-17', ...over });
+
+  it('keeps the purchase on the device and sends the same one at every attempt, before the sale that needs it', async () => {
+    const { db, server, sync } = await setup([row('eau', 0)]);
+    const entry = await move(db, 'eau', 'entry', 5, undefined, bought());
+    const sale = await sell(db, [['eau', 5]]);
+    expect((await stockStore.getLocalMovement(db, entry.id))!.purchase).toEqual(bought());
+    server.loseNextAnswer();
+    expect((await sync()).networkError?.code).toBe('timeout');
+    expect(await sync()).toMatchObject({ synced: 1, movementsSynced: 1 });
+    expect(server.received).toEqual([entry.id, entry.id, sale.id]);
+    expect(server.payloads[0]).toMatchObject({ unit_cost_millimes: 800, purchase_date: '2026-12-14', reference: 'BL-17' });
+    expect(server.payloads[1]).toEqual(server.payloads[0]);
+    expect(server.payloads[0]).not.toHaveProperty('total_cost_millimes');
+    expect(server.journal).toHaveLength(2);
+  });
+
+  it('never turns an unknown cost into zero, and keeps a typed zero', async () => {
+    const { db } = await setup([row('eau', 0)]);
+    const plain = stockStore.movementPayload(await move(db, 'eau', 'entry', 1));
+    for (const key of ['unit_cost_millimes', 'total_cost_millimes', 'purchase_date', 'reference']) expect(plain).not.toHaveProperty(key);
+    const undated = await move(db, 'eau', 'entry', 1, undefined, bought({ cost: null }));
+    expect(stockStore.movementPayload(undated)).not.toHaveProperty('unit_cost_millimes');
+    const free = await move(db, 'eau', 'entry', 1, undefined, bought({ cost: { totalMillimes: 0 }, date: null, reference: null }));
+    expect(stockStore.movementPayload(free)).toMatchObject({ total_cost_millimes: 0 });
+  });
+
+  it('refuses an invalid purchase and saves nothing', async () => {
+    const { db } = await setup([row('eau', 5)]);
+    for (const cost of [{ unitMillimes: -1 }, { unitMillimes: 1.5 }, { unitMillimes: 10_000_001 }, { totalMillimes: 10_000_001 }]) {
+      await expect(move(db, 'eau', 'entry', 1, undefined, bought({ cost }))).rejects.toThrow('Prix d’achat invalide');
+    }
+    await expect(move(db, 'eau', 'entry', 1, undefined, bought({ date: '2026-12-16' }))).rejects.toThrow('futur');
+    await expect(move(db, 'eau', 'entry', 1, undefined, bought({ date: '14/12/2026' }))).rejects.toThrow('Date d’achat invalide');
+    await expect(move(db, 'eau', 'entry', 1, undefined, bought({ reference: 'x'.repeat(101) }))).rejects.toThrow('référence');
+    await expect(move(db, 'eau', 'exit', 1, undefined, bought())).rejects.toThrow('Seule une entrée');
+    expect(await stockStore.movementsToSync(db, OWNER)).toEqual([]);
+  });
+});
+
 describe('local database upgrade', () => {
   const wrap = (native: DatabaseSync) =>
     createSqlDb({
@@ -415,5 +459,19 @@ describe('local database upgrade', () => {
     await save(db as TestDb, [row('eau', 3)]);
     expect(await quantity(db as TestDb, 'eau')).toBe(5);
     expect((await stockStore.movementsToSync(db, OWNER)).map((m) => m.id)).toEqual(['waiting']);
+  });
+
+  it('adds the purchase columns and keeps the waiting operations, sent as before', async () => {
+    const native = new DatabaseSync(':memory:');
+    native.exec(MIGRATIONS[0] + MIGRATIONS[1] + MIGRATIONS[2]);
+    native.exec('PRAGMA user_version = 3');
+    native.exec(`INSERT INTO local_stock_movements (id, owner_id, device_id, seq, product_id, product_name, type, unit, quantity_milli, occurred_at, status)
+      VALUES ('waiting', '${OWNER}', 'dev-1', 7, 'eau', 'Eau', 'entry', 'bottle', 2000, '2026-12-14T10:00:00Z', 'pending')`);
+    const db = wrap(native);
+    expect(await migrate(db)).toBe(4);
+    const [waiting] = await stockStore.movementsToSync(db, OWNER);
+    expect(waiting).toMatchObject({ id: 'waiting', quantityMilli: 2000, purchase: null });
+    expect(stockStore.movementPayload(waiting)).not.toHaveProperty('unit_cost_millimes');
+    expect(await migrate(db)).toBe(4); // nothing more at the next start
   });
 });

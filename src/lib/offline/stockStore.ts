@@ -6,10 +6,11 @@
  * The stock shown is always "last server copy + operations not in that copy":
  * nothing is written back into the copy, so it can never drift.
  */
+import { toBusinessDate } from '@/lib/dates';
 import type { MovementPayload, StockRow } from '@/lib/stock/api';
 import { isStockUnit } from '@/lib/stock/quantity';
 import { applyOperations, type StockItem, type StockOperation } from '@/lib/stock/stock';
-import type { ManualMovementType, MovementValues } from '@/lib/stock/validation';
+import { purchaseError, type ManualMovementType, type MovementValues, type Purchase } from '@/lib/stock/validation';
 import type { Milli, StockUnit } from '@/types/models';
 
 import type { SqlDb, SqlTx } from './sqlDb';
@@ -156,6 +157,7 @@ export type LocalMovement = {
   quantityMilli: Milli;
   expectedMilli: Milli | null;
   reason: string | null;
+  purchase: Purchase | null;
   occurredAt: string;
   status: LocalMovementStatus;
   attempts: number;
@@ -178,6 +180,10 @@ type MovementRow = {
   quantity_milli: number;
   expected_milli: number | null;
   reason: string | null;
+  unit_cost_millimes: number | null;
+  total_cost_millimes: number | null;
+  purchase_date: string | null;
+  purchase_reference: string | null;
   occurred_at: string;
   status: LocalMovementStatus;
   attempts: number;
@@ -187,6 +193,17 @@ type MovementRow = {
   last_error_message: string | null;
   synced_at: string | null;
 };
+
+function toPurchase(r: MovementRow): Purchase | null {
+  const cost =
+    r.unit_cost_millimes !== null
+      ? { unitMillimes: r.unit_cost_millimes }
+      : r.total_cost_millimes !== null
+        ? { totalMillimes: r.total_cost_millimes }
+        : null;
+  if (!cost && r.purchase_date === null && r.purchase_reference === null) return null;
+  return { cost, date: r.purchase_date, reference: r.purchase_reference };
+}
 
 function toMovement(r: MovementRow): LocalMovement {
   return {
@@ -201,6 +218,7 @@ function toMovement(r: MovementRow): LocalMovement {
     quantityMilli: r.quantity_milli,
     expectedMilli: r.expected_milli,
     reason: r.reason,
+    purchase: toPurchase(r),
     occurredAt: r.occurred_at,
     status: r.status,
     attempts: r.attempts,
@@ -230,10 +248,15 @@ export async function enqueueMovement(
   },
 ): Promise<LocalMovement> {
   const { id, ownerId, deviceId, productId, values, seen, now } = input;
-  const { type, quantityMilli, reason } = values;
+  const { type, quantityMilli, reason, purchase } = values;
   if (!Number.isSafeInteger(quantityMilli) || quantityMilli < 0 || (quantityMilli === 0 && type !== 'correction')) {
     throw new LocalMovementError('Quantité invalide.');
   }
+  if (purchase) {
+    const problem = type === 'entry' ? purchaseError(purchase, quantityMilli, toBusinessDate(now)) : 'Seule une entrée de stock peut porter un achat.';
+    if (problem) throw new LocalMovementError(problem);
+  }
+  const cost = purchase?.cost ?? null;
   await db.transaction(async (tx) => {
     const item = (await loadStock(tx, ownerId))?.items.find((i) => i.productId === productId);
     if (!item?.tracking) throw new LocalMovementError('Le stock de ce produit n’est pas suivi.');
@@ -244,11 +267,15 @@ export async function enqueueMovement(
       throw new LocalMovementError('Stock insuffisant pour cette sortie.');
     }
     await tx.run(
-      `INSERT INTO local_stock_movements (id, owner_id, device_id, seq, product_id, product_name, type, unit, quantity_milli, expected_milli, reason, occurred_at, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+      `INSERT INTO local_stock_movements (id, owner_id, device_id, seq, product_id, product_name, type, unit, quantity_milli, expected_milli, reason, occurred_at, status,
+         unit_cost_millimes, total_cost_millimes, purchase_date, purchase_reference)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
       [
         id, ownerId, deviceId, await nextSeq(tx), productId, item.name, type, item.unit, quantityMilli,
         type === 'correction' ? item.quantityMilli : null, reason, now.toISOString(),
+        cost && 'unitMillimes' in cost ? cost.unitMillimes : null,
+        cost && 'totalMillimes' in cost ? cost.totalMillimes : null,
+        purchase?.date ?? null, purchase?.reference?.trim() ?? null,
       ],
     );
   });
@@ -259,6 +286,7 @@ export async function enqueueMovement(
 
 /** Exactly what was saved, with the same id at every attempt. */
 export function movementPayload(m: LocalMovement): MovementPayload {
+  const cost = m.purchase?.cost;
   return {
     id: m.id,
     product_id: m.productId,
@@ -269,6 +297,10 @@ export function movementPayload(m: LocalMovement): MovementPayload {
     reason: m.reason,
     occurred_at: m.occurredAt,
     device_id: m.deviceId,
+    // Absent = unknown: a missing cost is never sent as zero.
+    ...(cost && ('unitMillimes' in cost ? { unit_cost_millimes: cost.unitMillimes } : { total_cost_millimes: cost.totalMillimes })),
+    ...(m.purchase?.date && { purchase_date: m.purchase.date }),
+    ...(m.purchase?.reference && { reference: m.purchase.reference }),
   };
 }
 

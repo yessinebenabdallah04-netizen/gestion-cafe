@@ -112,3 +112,14 @@ Aggregations (daily revenue, per-product stats including zero-sale products) are
 - Conflicts are refused, never merged silently: a sale without enough stock and a correction based on an outdated count both stay on the device as "Action requise".
 
 Details and rules: README, section C, "Inventory management (Phase 14)".
+
+## 9. Purchase lots and FIFO costs (Phase 15.1)
+
+- `stock_lots` holds each quantity that entered the stock with its own cost; `stock_lot_allocations` says which lots each movement used or gave back; `sale_item_costs` keeps the cost of each sale line.
+- `apply_stock_movement` maintains all three with the quantity, in the caller's transaction and under the per-owner lock. `record_sale` and `cancel_sale` are unchanged.
+- FIFO order: stock date (purchase date when known, otherwise the day counted or entered), then the order recorded by the server. Costs are never recalculated; an unknown cost is null.
+- Opening lots take the purchase price recorded in the settings when it is above zero and the movement history proves that the unit never changed; otherwise their cost is unknown. `supabase/reports/opening_lots_preview.sql` shows the result before the migration.
+- `set_lot_cost` completes or corrects a cost by moving what remains to a new lot; past sales and allocations are not touched.
+- The device sends operations in order and never computes a cost.
+
+Details and rules: README, section C, "Purchase lots and FIFO costs (Phase 15.1)".

@@ -1,16 +1,50 @@
 /** Stock forms: input checks, same limits as the database. Pure functions. */
 import { PRICE_MAX_MILLIMES } from '@/lib/catalog/validation';
-import { formatMillimes, parseDinarsToMillimes } from '@/lib/money';
+import { isBusinessDate, type BusinessDate } from '@/lib/dates';
+import { formatMillimes, parseDinarsToMillimes, type Millimes } from '@/lib/money';
 import type { Milli, StockUnit } from '@/types/models';
 
-import { formatQuantity, parseQuantityToMilli, UNITS } from './quantity';
+import { formatQuantity, parseQuantityToMilli, stockValue, UNITS } from './quantity';
 import type { StockItem } from './stock';
 
 export const REASON_MAX = 200;
 
 /** What the owner can record by hand (works offline). */
 export type ManualMovementType = 'entry' | 'exit' | 'correction';
-export type MovementValues = { type: ManualMovementType; quantityMilli: Milli; reason: string | null };
+export type MovementValues = {
+  type: ManualMovementType;
+  quantityMilli: Milli;
+  reason: string | null;
+  /** Entry only. Without it, the server records a purchase lot of unknown cost. */
+  purchase?: Purchase;
+};
+
+/** What a stock entry cost: the price of one stock unit, or the exact total (better for g and mL). */
+export type Purchase = {
+  cost: { unitMillimes: Millimes } | { totalMillimes: Millimes } | null;
+  /** Null = the day of the entry. */
+  date: BusinessDate | null;
+  /** Invoice or delivery note number. */
+  reference: string | null;
+};
+
+export const PURCHASE_REFERENCE_MAX = 100;
+
+/** Same limits as the server (stock_cost_input, record_stock_movement); French explanation, or null. */
+export function purchaseError(purchase: Purchase, quantityMilli: Milli, today: BusinessDate): string | null {
+  const { cost, date, reference } = purchase;
+  if (cost) {
+    const amount = 'unitMillimes' in cost ? cost.unitMillimes : cost.totalMillimes;
+    const max = 'unitMillimes' in cost ? PRICE_MAX_MILLIMES : stockValue(quantityMilli, PRICE_MAX_MILLIMES);
+    if (!Number.isSafeInteger(amount) || amount < 0 || amount > max) return 'Prix d’achat invalide.';
+  }
+  if (date !== null && (!isBusinessDate(date) || date < '2000-01-01')) return 'Date d’achat invalide.';
+  if (date !== null && date > today) return 'La date d’achat ne peut pas être dans le futur.';
+  if (reference !== null && (!reference.trim() || reference.length > PURCHASE_REFERENCE_MAX)) {
+    return `La référence d’achat doit contenir 1 à ${PURCHASE_REFERENCE_MAX} caractères.`;
+  }
+  return null;
+}
 
 export type Checked<V, K extends string> = { ok: true; values: V } | { ok: false; errors: Partial<Record<K, string>> };
 
