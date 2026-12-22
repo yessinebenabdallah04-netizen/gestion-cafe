@@ -4,6 +4,7 @@
  * functions, which check the stock and write the movement in one transaction.
  */
 import type { BusinessDate } from '@/lib/dates';
+import type { Millimes } from '@/lib/money';
 import { requireSupabase } from '@/lib/supabase';
 import type { Milli, ProductStock, StockMovement, StockUnit } from '@/types/models';
 
@@ -82,6 +83,11 @@ export type MovementPayload = {
   reason: string | null;
   occurred_at: string;
   device_id: string;
+  /** Purchase (Phase 15.1), sent only when it was typed: at most one of the two costs. */
+  unit_cost_millimes?: Millimes;
+  total_cost_millimes?: Millimes;
+  purchase_date?: BusinessDate;
+  reference?: string;
 };
 
 /** Called by the synchronisation engine, which has its own time limit (sync.ts). */

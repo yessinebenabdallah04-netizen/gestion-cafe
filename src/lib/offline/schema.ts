@@ -131,6 +131,16 @@ export const MIGRATIONS: readonly string[] = [
   DELETE FROM cached_stock;
   DELETE FROM stock_cache_info;
   `,
+  // Version 4 (Phase 15.1): what a stock entry cost. Null = unknown (never zero by default). The lots
+  // themselves stay on the server, which alone decides which ones a sale uses.
+  `
+  ALTER TABLE local_stock_movements ADD COLUMN unit_cost_millimes INTEGER
+    CHECK (unit_cost_millimes IS NULL OR (type = 'entry' AND unit_cost_millimes BETWEEN 0 AND 10000000));
+  ALTER TABLE local_stock_movements ADD COLUMN total_cost_millimes INTEGER
+    CHECK (total_cost_millimes IS NULL OR (type = 'entry' AND total_cost_millimes >= 0 AND unit_cost_millimes IS NULL));
+  ALTER TABLE local_stock_movements ADD COLUMN purchase_date TEXT CHECK (purchase_date IS NULL OR type = 'entry');
+  ALTER TABLE local_stock_movements ADD COLUMN purchase_reference TEXT CHECK (purchase_reference IS NULL OR type = 'entry');
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

@@ -144,3 +144,62 @@ export type StockMovement = {
   occurred_at: string;
   created_at: string;
 };
+
+// ---- purchase lots and costs (Phase 15.1) ----------------------------------------
+// Never read by the sales screens. A null cost is unknown, never zero.
+
+/** One quantity that entered the stock, with its own cost. Only what remains changes. */
+export type StockLot = {
+  id: string;
+  product_id: string;
+  /** Null only for stock that existed before lots without any movement. */
+  movement_id: string | null;
+  /** FIFO order: stock_date, fifo_seq, seq. stock_date = purchase date if known, else day counted or entered. */
+  stock_date: BusinessDate;
+  fifo_seq: number;
+  seq: number;
+  /** The lot whose remaining stock moved here to complete or correct its cost (set_lot_cost). */
+  replaces_lot_id: string | null;
+  source: 'purchase' | 'opening' | 'correction' | 'legacy' | 'restored';
+  unit: StockUnit;
+  /** Null when nobody gave it (never invented). */
+  purchase_date: BusinessDate | null;
+  reference: string | null;
+  received_milli: Milli;
+  remaining_milli: Milli;
+  /** Rounded to the millime when the total was typed; the total is exact. */
+  unit_cost_millimes: Millimes | null;
+  total_cost_millimes: Millimes | null;
+  remaining_cost_millimes: Millimes | null;
+  /** recorded_price = "prix enregistré" in the stock settings. Null = cost unknown. */
+  cost_source: 'entered' | 'recorded_price' | 'completed' | null;
+  status: 'available' | 'exhausted';
+  created_at: string;
+};
+
+/** Part of a movement taken from a lot (negative) or given back to it (positive). */
+export type StockLotAllocation = {
+  movement_id: string;
+  lot_id: string;
+  position: number;
+  quantity_milli: Milli;
+  cost_millimes: Millimes | null;
+  created_at: string;
+};
+
+/** Cost of a sale line, fixed when the server recorded the sale. No row = cost unknown. */
+export type SaleItemCost = {
+  sale_item_id: string;
+  sale_id: string;
+  product_id: string;
+  movement_id: string;
+  quantity: number;
+  consumed_milli: Milli;
+  unknown_milli: Milli;
+  known_cost_millimes: Millimes;
+  cost_status: 'complete' | 'partial' | 'unknown';
+  /** Null unless complete. */
+  cogs_millimes: Millimes | null;
+  unit_cost_millimes: Millimes | null;
+  created_at: string;
+};
