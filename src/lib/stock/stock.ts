@@ -3,10 +3,10 @@
  * Pure functions. The server applies the same rules and always has the last
  * word (supabase/migrations/20261221120000_stock_management.sql).
  */
-import { sumMillimes, type Millimes } from '@/lib/money';
+import type { Millimes } from '@/lib/money';
 import type { Milli, StockUnit } from '@/types/models';
 
-import { formatQuantity, stockValue } from './quantity';
+import { formatQuantity } from './quantity';
 
 /** Stock of one product as this device knows it. */
 export type StockItem = {
@@ -56,21 +56,15 @@ export type StockSummary = {
   tracked: number;
   low: number;
   out: number;
-  /** Quantity × purchase price of the tracked products whose purchase price is known. */
-  valueMillimes: Millimes;
-  withoutPrice: number;
 };
 
 export function summarizeStock(items: readonly StockItem[]): StockSummary {
   const tracked = items.filter((i) => i.tracking);
   const alerts = needsAttention(items);
-  const priced = tracked.filter((i) => i.purchasePriceMillimes !== null);
   return {
     tracked: tracked.length,
     low: alerts.filter((i) => stockStatus(i) === 'low').length,
     out: alerts.filter((i) => stockStatus(i) === 'out').length,
-    valueMillimes: sumMillimes(priced.map((i) => stockValue(i.quantityMilli, i.purchasePriceMillimes ?? 0))),
-    withoutPrice: tracked.length - priced.length,
   };
 }
 
@@ -78,7 +72,7 @@ export function summarizeStock(items: readonly StockItem[]): StockSummary {
 
 export type StockOperation =
   | { kind: 'sale'; lines: readonly { productId: string; quantity: number }[] }
-  | { kind: 'entry' | 'exit' | 'correction'; productId: string; quantityMilli: Milli };
+  | { kind: 'entry' | 'exit' | 'loss' | 'correction'; productId: string; quantityMilli: Milli };
 
 /**
  * The stock once the operations waiting on this device (in their order) are

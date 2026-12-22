@@ -124,7 +124,7 @@ export type ProductStock = {
   purchase_price_millimes: Millimes | null;
 };
 
-export type StockMovementType = 'initial' | 'entry' | 'exit' | 'correction' | 'sale' | 'sale_cancel';
+export type StockMovementType = 'initial' | 'entry' | 'exit' | 'loss' | 'correction' | 'sale' | 'sale_cancel' | 'purchase_cancel';
 
 /** One line of the stock journal (never changed or deleted). */
 export type StockMovement = {

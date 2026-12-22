@@ -2,13 +2,14 @@ import { useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View, type ScrollViewInstance } from 'react-native';
 
 import { AppText } from '@/components/ui';
-import type { ChartPoint } from '@/lib/stats/report';
 import { colors, radius, spacing } from '@/theme';
 
-type BarChartProps = {
-  points: ChartPoint[];
-  /** Value of each bar (integer: millimes or a count). */
-  valueOf: (point: ChartPoint) => number;
+type Point = { key: string; label: string; title: string };
+
+type BarChartProps<P extends Point> = {
+  points: P[];
+  /** Value of each bar (integer: millimes or a count). A negative value is drawn under the zero line. */
+  valueOf: (point: P) => number;
   formatValue: (value: number) => string;
   color: string;
   /** Spoken name of the chart, e.g. "Chiffre d'affaires par jour". */
@@ -26,9 +27,13 @@ const LABEL_WIDTH = 34;
  * Simple, dependency-free bar chart built with views: readable on small
  * screens, works in Expo Go and on the web. Tap a bar to read its exact value.
  */
-export function BarChart({ points, valueOf, formatValue, color, accessibilityLabel }: BarChartProps) {
+export function BarChart<P extends Point>({ points, valueOf, formatValue, color, accessibilityLabel }: BarChartProps<P>) {
   const values = useMemo(() => points.map(valueOf), [points, valueOf]);
   const max = Math.max(0, ...values);
+  const min = Math.min(0, ...values);
+  // Both sides of the zero line share one scale.
+  const below = min < 0 ? Math.max(12, Math.round((CHART_HEIGHT * -min) / (max - min))) : 0;
+  const above = CHART_HEIGHT - below;
   const defaultIndex = max > 0 ? values.lastIndexOf(max) : points.length - 1;
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const found = selectedKey === null ? -1 : points.findIndex((p) => p.key === selectedKey);
@@ -44,7 +49,8 @@ export function BarChart({ points, valueOf, formatValue, color, accessibilityLab
 
   const bars = points.map((point, i) => {
     const value = values[i];
-    const height = max > 0 ? Math.max(value > 0 ? 3 : 0, Math.round((value / max) * CHART_HEIGHT)) : 0;
+    const room = value < 0 ? below : above;
+    const height = value === 0 ? 0 : Math.min(room, Math.max(3, Math.round((Math.abs(value) / (max - min)) * CHART_HEIGHT)));
     const isSelected = i === index;
     return (
       <Pressable
@@ -54,9 +60,14 @@ export function BarChart({ points, valueOf, formatValue, color, accessibilityLab
         accessibilityState={{ selected: isSelected }}
         onPress={() => setSelectedKey(point.key)}
         style={[styles.column, scroll ? { width: SCROLL_BAR_WIDTH } : styles.flexColumn]}>
-        <View style={styles.barArea}>
-          <View style={[styles.bar, { height, backgroundColor: color, opacity: isSelected ? 1 : 0.45 }]} />
+        <View style={[styles.barArea, { height: above }]}>
+          {value > 0 ? <View style={[styles.bar, { height, backgroundColor: color, opacity: isSelected ? 1 : 0.45 }]} /> : null}
         </View>
+        {below > 0 ? (
+          <View style={[styles.belowArea, { height: below }]}>
+            {value < 0 ? <View style={[styles.bar, styles.negativeBar, { height, opacity: isSelected ? 1 : 0.45 }]} /> : null}
+          </View>
+        ) : null}
         <AppText
           variant="caption"
           style={[styles.axisLabel, isSelected && styles.axisLabelSelected]}
@@ -118,7 +129,6 @@ const styles = StyleSheet.create({
   column: { alignItems: 'center', gap: spacing.xs, overflow: 'visible' },
   flexColumn: { flex: 1, minWidth: 0 },
   barArea: {
-    height: CHART_HEIGHT,
     width: '100%',
     justifyContent: 'flex-end',
     alignItems: 'center',
@@ -126,6 +136,14 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   bar: { width: '70%', maxWidth: 36, borderTopLeftRadius: radius.sm / 2, borderTopRightRadius: radius.sm / 2 },
+  belowArea: { width: '100%', alignItems: 'center', marginTop: -spacing.xs },
+  negativeBar: {
+    backgroundColor: colors.danger,
+    borderTopLeftRadius: 0,
+    borderTopRightRadius: 0,
+    borderBottomLeftRadius: radius.sm / 2,
+    borderBottomRightRadius: radius.sm / 2,
+  },
   // Fixed size, centred under the bar and allowed to overflow its narrow column.
   axisLabel: { fontSize: 11, lineHeight: 16, height: 16, width: LABEL_WIDTH, textAlign: 'center' },
   axisLabelSelected: { fontWeight: '700' },

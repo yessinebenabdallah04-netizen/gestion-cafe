@@ -8,3 +8,6 @@ export * from './Chip';
 export * from './FormSheet';
 export * from './TextField';
 export * from './Notice';
+export * from './Badge';
+export * from './DetailRow';
+export * from './Section';

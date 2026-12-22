@@ -5,6 +5,7 @@ import { AppText, Chip } from '@/components/ui';
 import type { BusinessDate } from '@/lib/dates';
 import {
   canGoNext,
+  isCurrent,
   PERIOD_KINDS,
   periodRangeLabel,
   periodTitle,
@@ -21,14 +22,14 @@ type PeriodSelectorProps = {
   onPickRange: () => void;
 };
 
-/** Jour / Semaine / Mois / Période chips, then ‹ title › to move through periods. */
+/** Aujourd'hui / Cette semaine / Ce mois / Période personnalisée chips, then ‹ title › to move through periods. */
 export function PeriodSelector({ period, today, onKind, onShift, onPickRange }: PeriodSelectorProps) {
   const nextAllowed = canGoNext(period, today);
   return (
     <View style={styles.wrap}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
         {PERIOD_KINDS.map(({ kind, label }) => (
-          <Chip key={kind} label={label} selected={period.kind === kind} onPress={() => onKind(kind)} />
+          <Chip key={kind} label={label} selected={period.kind === kind && (kind === 'custom' || isCurrent(period, today))} onPress={() => onKind(kind)} />
         ))}
       </ScrollView>
       <View style={styles.nav}>

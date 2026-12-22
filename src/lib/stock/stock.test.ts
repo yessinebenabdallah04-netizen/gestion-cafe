@@ -79,14 +79,14 @@ describe('status, alerts and figures', () => {
     ];
     expect(needsAttention(items).map((i) => i.productId)).toEqual(['out', 'low']);
   });
-  it('counts tracked products and values only those with a purchase price', () => {
+  it('counts tracked products, low and out of stock', () => {
     const items = [
       item({ productId: 'a', quantityMilli: 10_000 }),
       item({ productId: 'b', quantityMilli: 2_000, purchasePriceMillimes: null }),
       item({ productId: 'c', quantityMilli: 0 }),
       item({ productId: 'd', tracking: false, quantityMilli: 50_000 }),
     ];
-    expect(summarizeStock(items)).toEqual({ tracked: 3, low: 1, out: 1, valueMillimes: 4_500, withoutPrice: 1 });
+    expect(summarizeStock(items)).toEqual({ tracked: 3, low: 1, out: 1 });
   });
   it('announces a condition once, and again only when it gets worse or comes back', () => {
     const at = (quantityMilli: number) => alertStates([item({ quantityMilli })]);

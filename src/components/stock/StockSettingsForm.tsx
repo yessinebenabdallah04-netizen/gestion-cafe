@@ -41,6 +41,9 @@ export function StockSettingsForm({
   const request = useRef<{ content: string; id: string } | null>(null);
 
   const counting = needsCount(item, input.unit);
+  const newUnit = item !== null && item.unit !== input.unit;
+  // The price belongs to the counted stock: asked when it is counted from zero, never later.
+  const pricing = item === null || newUnit;
   const unit = UNITS[input.unit];
   const example = unit.whole ? 'Ex. : 24' : 'Ex. : 2,5';
   const keyboard = unit.whole ? 'number-pad' : 'decimal-pad';
@@ -67,7 +70,9 @@ export function StockSettingsForm({
     setFailure(null);
     setSaving(true);
     try {
-      await saveStockSettings(request.current.id, productId, checked.values);
+      const price = checked.values.purchase_price_millimes;
+      // For a new unit, the server only takes a cost sent as such: the recorded price could be the old unit's.
+      await saveStockSettings(request.current.id, productId, { ...checked.values, ...(newUnit && price && checked.values.quantity_milli ? { unit_cost_millimes: price } : {}) });
       await onSaved();
     } catch (error) {
       setFailure(stockErrorMessage(error));
@@ -81,7 +86,7 @@ export function StockSettingsForm({
         <AppText variant="subheading">Unité de stock</AppText>
         <View style={styles.chips} accessibilityRole="radiogroup">
           {UNIT_KEYS.map((key) => (
-            <Chip key={key} label={UNITS[key].label} selected={key === input.unit} onPress={() => change({ unit: key })} />
+            <Chip key={key} label={UNITS[key].label} selected={key === input.unit} onPress={() => change(item ? { unit: key, purchasePrice: key === item.unit && item.purchasePriceMillimes !== null ? priceInputFromMillimes(item.purchasePriceMillimes) : '' } : { unit: key })} />
           ))}
         </View>
       </View>
@@ -132,7 +137,8 @@ export function StockSettingsForm({
             : `Ce qu’une unité vendue consomme${input.unit === 'g' ? ' (par exemple 7 g pour un express)' : input.unit === 'kg' ? ' (par exemple 0,007 kg pour un express)' : ''}.`
         }
       />
-      <TextField
+      {pricing ? (
+        <TextField
         label={`Prix d’achat par ${unit.one} (DT, facultatif)`}
         value={input.purchasePrice}
         onChangeText={(purchasePrice) => change({ purchasePrice })}
@@ -140,8 +146,9 @@ export function StockSettingsForm({
         keyboardType="decimal-pad"
         maxLength={12}
         error={errors.purchasePrice}
-        hint="Sert uniquement à estimer la valeur du stock."
-      />
+        hint="Coût du stock compté aujourd’hui. Sans prix, son coût reste inconnu. Ensuite, chaque achat aura son propre prix."
+        />
+      ) : null}
       <FormError message={failure} />
       <Button label={item?.tracking ? 'Enregistrer les réglages' : 'Activer le suivi du stock'} icon="checkmark" onPress={submit} loading={saving} fullWidth />
       <Button label="Retour" variant="ghost" onPress={onCancel} disabled={saving} fullWidth />

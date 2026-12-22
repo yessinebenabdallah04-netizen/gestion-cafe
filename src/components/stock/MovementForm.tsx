@@ -1,26 +1,32 @@
 import { useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 
 import { FormError } from '@/components/catalog/FormError';
-import { AppText, Button, TextField } from '@/components/ui';
+import { AppText, Button, Chip, TextField } from '@/components/ui';
 import type { MovementResult } from '@/lib/offline/OfflineProvider';
 import { formatQuantity, parseQuantityToMilli, UNITS } from '@/lib/stock/quantity';
 import type { StockItem } from '@/lib/stock/stock';
 import { REASON_MAX, validateMovement, type ManualMovementType, type MovementValues } from '@/lib/stock/validation';
+import { spacing } from '@/theme';
 
-const TEXTS: Record<ManualMovementType, { intro: string; quantity: string; reason: string; example: string; submit: string }> = {
-  entry: {
-    intro: 'Ajoute au stock ce que vous venez de recevoir.',
-    quantity: 'Quantité reçue',
-    reason: 'Note (facultatif)',
-    example: 'Ex. : livraison du fournisseur',
-    submit: 'Enregistrer l’entrée',
-  },
+type FormType = Exclude<ManualMovementType, 'entry'>;
+
+const TEXTS: Record<FormType, { intro: string; quantity: string; reason: string; example: string; submit: string; presets: string[] }> = {
   exit: {
-    intro: 'Retire du stock ce qui n’a pas été vendu : casse, perte, consommation interne…',
+    intro: 'Retire du stock ce qui a été utilisé sans être vendu. Pour la casse, la péremption ou le vol, choisissez plutôt « Perte ».',
     quantity: 'Quantité retirée',
     reason: 'Motif',
-    example: 'Ex. : bouteille cassée',
+    example: 'Ex. : consommation du personnel',
     submit: 'Enregistrer la sortie',
+    presets: ['Consommation interne', 'Offert', 'Retour au fournisseur'],
+  },
+  loss: {
+    intro: 'Retire du stock ce qui est perdu. Le coût de la perte apparaît dans la rentabilité, séparé des ventes.',
+    quantity: 'Quantité perdue',
+    reason: 'Motif de la perte',
+    example: 'Ex. : bouteille cassée',
+    submit: 'Enregistrer la perte',
+    presets: ['Casse', 'Périmé', 'Vol', 'Erreur de préparation'],
   },
   correction: {
     intro: 'Comptez ce qu’il reste réellement : la quantité comptée remplace le stock affiché, et l’écart est gardé dans l’historique.',
@@ -28,17 +34,18 @@ const TEXTS: Record<ManualMovementType, { intro: string; quantity: string; reaso
     reason: 'Motif',
     example: 'Ex. : inventaire du mois',
     submit: 'Enregistrer la correction',
+    presets: ['Inventaire', 'Erreur de saisie'],
   },
 };
 
-/** Stock entry, reduction or correction. Works offline (saved on the device, then sent). */
+/** Stock exit, loss or correction (purchases have PurchaseForm). Works offline (saved on the device, then sent). */
 export function MovementForm({
   type,
   item,
   onSubmit,
   onCancel,
 }: {
-  type: ManualMovementType;
+  type: FormType;
   item: StockItem;
   onSubmit: (values: MovementValues) => Promise<MovementResult>;
   onCancel: () => void;
@@ -52,7 +59,7 @@ export function MovementForm({
 
   const milli = parseQuantityToMilli(quantity, item.unit);
   const after =
-    milli === null ? null : type === 'correction' ? milli : item.quantityMilli + (type === 'entry' ? milli : -milli);
+    milli === null ? null : type === 'correction' ? milli : item.quantityMilli - milli;
 
   async function submit() {
     if (saving) return;
@@ -89,6 +96,19 @@ export function MovementForm({
             : `Stock disponible : ${formatQuantity(item.quantityMilli, item.unit)}`
         }
       />
+      <View style={styles.presets}>
+        {texts.presets.map((preset) => (
+          <Chip
+            key={preset}
+            label={preset}
+            selected={reason === preset}
+            onPress={() => {
+              setReason(preset);
+              setErrors((e) => ({ ...e, reason: undefined }));
+            }}
+          />
+        ))}
+      </View>
       <TextField
         label={texts.reason}
         value={reason}
@@ -106,3 +126,5 @@ export function MovementForm({
     </>
   );
 }
+
+const styles = StyleSheet.create({ presets: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm } });

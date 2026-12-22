@@ -175,7 +175,9 @@ type MovementRow = {
   seq: number;
   product_id: string;
   product_name: string;
-  type: ManualMovementType;
+  /** A loss is stored as an exit with is_loss = 1. */
+  type: Exclude<ManualMovementType, 'loss'>;
+  is_loss: number;
   unit: StockUnit;
   quantity_milli: number;
   expected_milli: number | null;
@@ -184,6 +186,7 @@ type MovementRow = {
   total_cost_millimes: number | null;
   purchase_date: string | null;
   purchase_reference: string | null;
+  supplier: string | null;
   occurred_at: string;
   status: LocalMovementStatus;
   attempts: number;
@@ -201,8 +204,8 @@ function toPurchase(r: MovementRow): Purchase | null {
       : r.total_cost_millimes !== null
         ? { totalMillimes: r.total_cost_millimes }
         : null;
-  if (!cost && r.purchase_date === null && r.purchase_reference === null) return null;
-  return { cost, date: r.purchase_date, reference: r.purchase_reference };
+  if (!cost && r.purchase_date === null && r.purchase_reference === null && r.supplier === null) return null;
+  return { cost, date: r.purchase_date, reference: r.purchase_reference, supplier: r.supplier };
 }
 
 function toMovement(r: MovementRow): LocalMovement {
@@ -213,7 +216,7 @@ function toMovement(r: MovementRow): LocalMovement {
     seq: r.seq,
     productId: r.product_id,
     productName: r.product_name,
-    type: r.type,
+    type: r.is_loss ? 'loss' : r.type,
     unit: r.unit,
     quantityMilli: r.quantity_milli,
     expectedMilli: r.expected_milli,
@@ -263,19 +266,19 @@ export async function enqueueMovement(
     if (item.unit !== seen.unit || (type === 'correction' && item.quantityMilli !== seen.quantityMilli)) {
       throw new LocalMovementError('Le stock a changé pendant la saisie. Vérifiez la quantité affichée puis recommencez.');
     }
-    if (type === 'exit' && quantityMilli > item.quantityMilli) {
-      throw new LocalMovementError('Stock insuffisant pour cette sortie.');
+    if ((type === 'exit' || type === 'loss') && quantityMilli > item.quantityMilli) {
+      throw new LocalMovementError(type === 'loss' ? 'Stock insuffisant pour cette perte.' : 'Stock insuffisant pour cette sortie.');
     }
     await tx.run(
       `INSERT INTO local_stock_movements (id, owner_id, device_id, seq, product_id, product_name, type, unit, quantity_milli, expected_milli, reason, occurred_at, status,
-         unit_cost_millimes, total_cost_millimes, purchase_date, purchase_reference)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
+         unit_cost_millimes, total_cost_millimes, purchase_date, purchase_reference, supplier, is_loss)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)`,
       [
-        id, ownerId, deviceId, await nextSeq(tx), productId, item.name, type, item.unit, quantityMilli,
+        id, ownerId, deviceId, await nextSeq(tx), productId, item.name, type === 'loss' ? 'exit' : type, item.unit, quantityMilli,
         type === 'correction' ? item.quantityMilli : null, reason, now.toISOString(),
         cost && 'unitMillimes' in cost ? cost.unitMillimes : null,
         cost && 'totalMillimes' in cost ? cost.totalMillimes : null,
-        purchase?.date ?? null, purchase?.reference?.trim() ?? null,
+        purchase?.date ?? null, purchase?.reference?.trim() ?? null, purchase?.supplier?.trim() ?? null, type === 'loss' ? 1 : 0,
       ],
     );
   });
@@ -301,6 +304,7 @@ export function movementPayload(m: LocalMovement): MovementPayload {
     ...(cost && ('unitMillimes' in cost ? { unit_cost_millimes: cost.unitMillimes } : { total_cost_millimes: cost.totalMillimes })),
     ...(m.purchase?.date && { purchase_date: m.purchase.date }),
     ...(m.purchase?.reference && { reference: m.purchase.reference }),
+    ...(m.purchase?.supplier && { supplier: m.purchase.supplier }),
   };
 }
 
