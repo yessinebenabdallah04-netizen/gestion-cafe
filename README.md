@@ -4,7 +4,7 @@
 > Every development session must start by reading it completely and end by updating it.
 > It must always describe the **real, verified** state of the codebase, not the planned one.
 
-**Last updated:** 2026-12-22 · **Source of truth:** GitHub `main`, and the local folder `C:\Users\MSI\Desktop\gestion-cafe` on the owner's PC (pull before working) · **Current phase:** Phase 15 complete in the code (15.2 to 15.7: purchases, stock management, movement history, statistics, profitability). Its two new migrations are **prepared, not applied** to the live project, and the work is in a pull request (branch `claude/phase-15-achats-stock-rentabilite`), **not merged** yet. **Not yet production-ready:** physical-device tests are still missing · **Next task:** see [J. Next Steps](#j-next-steps)
+**Last updated:** 2026-12-23 · **Source of truth:** GitHub `main`, and the local folder `C:\Users\MSI\Desktop\gestion-cafe` on the owner's PC (pull before working) · **Current phase:** Phase 15 complete in the code (15.2 to 15.7: purchases, stock management, movement history, statistics, profitability). Its two new migrations are **applied to the live project and verified** (2026-12-23, `COMPLET`), and the work is in a pull request (branch `claude/phase-15-achats-stock-rentabilite`), **not merged** yet. **Not yet production-ready:** physical-device tests are still missing · **Next task:** see [J. Next Steps](#j-next-steps)
 
 ---
 
@@ -70,12 +70,12 @@ The schema is in `supabase/migrations/` and must be applied **once, in file-name
 7. `20261211180000_sales_history.sql` — history filters (read-only)
 8. `20261221120000_stock_management.sql` — stock settings, movement journal, stock check in `record_sale`, restoration in `cancel_sale` (Phase 14)
 9. `20261222120000_stock_lots_fifo.sql` — purchase lots, FIFO costs of sales, restoration to the original lots (Phase 15.1; needs file 8)
-10. `20261223120000_purchases_losses.sql` — losses, supplier, cancellation and correction of a purchase (Phase 15.3 / 15.4; needs file 9). **Prepared, not applied**
-11. `20261223130000_profit_reports.sql` — read-only reports: stock, purchases, movements, profit (Phase 15.2, 15.5 to 15.7; needs file 10). **Prepared, not applied**
+10. `20261223120000_purchases_losses.sql` — losses, supplier, cancellation and correction of a purchase (Phase 15.3 / 15.4; needs file 9)
+11. `20261223130000_profit_reports.sql` — read-only reports: stock, purchases, movements, profit (Phase 15.2, 15.5 to 15.7; needs file 10)
 
-New project: follow "How to set up Supabase" in section C (create the project, run the 11 files in the SQL Editor, turn off public sign-ups, create the owner user **after** the migrations). The live project has files 1 to 9: files 1 to 7 since 2026-12-11, files 8 (Phase 14) and 9 (Phase 15.1) since 2026-12-22, both confirmed by the owner with read-only checks (file 8: 81 objects as expected; file 9: `COMPLET`, 194 objects as expected, none missing, different or in excess). **Do not run any of them again** (files 8 and 9 stop with `relation "product_stock" already exists` and `relation "stock_movements_id_owner_key" already exists`, and change nothing).
+New project: follow "How to set up Supabase" in section C (create the project, run the 11 files in the SQL Editor, turn off public sign-ups, create the owner user **after** the migrations). The live project has all 11 files: files 1 to 7 since 2026-12-11, files 8 (Phase 14) and 9 (Phase 15.1) since 2026-12-22, files 10 and 11 (Phases 15.2 to 15.7) since 2026-12-23 (Tunis time). Files 8 and 9 were confirmed by the owner with read-only checks (file 8: 81 objects as expected; file 9: `COMPLET`, 194 objects as expected, none missing, different or in excess). **Do not run any of them again** (files 8 to 11 stop with an "already exists" error and change nothing).
 
-**Files 10 and 11 on the live project (owner's approval needed):** synchronise every device, make a fresh backup, run the read-only pre-check, run file 10 once, then file 11 once, run the read-only verification (`COMPLET`, 218 objects). The pre-check and the verification were given to the owner as `phase15_avant_migrations.sql` and `phase15_verification.sql`. Supabase may warn about a "destructive" operation: file 10 replaces the internal function `apply_stock_movement` and the list of allowed movement types; no table, column or row is removed. The app version of `main` keeps working afterwards. **Install the new app version only after both files:** before that, its new screens say that the function is not installed, and a loss would be refused.
+**Files 10 and 11 on the live project:** applied once each, in order, on 2026-12-23 at the owner's request, after a verified backup and with sales stopped. The read-only verification returned `COMPLET` (218 objects as expected, none missing, different or in excess), and the rows of the 11 tables were identical to the backup. The app version of `main` is expected to keep working with them. On another project, **install the Phase 15 app version only after both files:** before that, its new screens say that the function is not installed, and a loss would be refused.
 
 Deploying a future migration safely:
 1. Add a new file `supabase/migrations/<YYYYMMDDHHMMSS>_<name>.sql`; never edit a file that is already applied.
@@ -576,7 +576,7 @@ Legend: `[x]` implemented **and verified** · `[ ]` not done. Phases follow the 
 - [x] **Phase 15.6** — Statistics: costs, profit, stock value and charts
 - [x] **Phase 15.7** — Profitability screen
 
-Phases 15.2 to 15.7 follow the owner's brief of 2026-12-22 (evening), which replaced the earlier split. See "Purchases, stock reports and profitability" in section C. **Code complete and tested; migrations 10 and 11 not applied to the live project; nothing tested on a physical phone.**
+Phases 15.2 to 15.7 follow the owner's brief of 2026-12-22 (evening), which replaced the earlier split. See "Purchases, stock reports and profitability" in section C. **Code complete and tested; migrations 10 and 11 applied to the live project and verified on 2026-12-23; the new screens not yet opened with the live data; nothing tested on a physical phone.**
 
 Every screen shows real data from Supabase; no fake or hard-coded figures.
 
@@ -586,14 +586,14 @@ Every screen shows real data from Supabase; no fake or hard-coded figures.
 
 | Item | Status |
 |---|---|
-| **Current phase** | Phase 15 complete in the code (15.1 to 15.7). Phase 15.1 is merged and live; 15.2 to 15.7 are in a pull request (branch `claude/phase-15-achats-stock-rentabilite`), not merged, and their two migrations are not applied |
-| **Last completed task** | Phases 15.2 to 15.7: purchases, stock, movement history, statistics, profitability (2026-12-22) |
+| **Current phase** | Phase 15 complete in the code (15.1 to 15.7). Phase 15.1 is merged and live; 15.2 to 15.7 are in a pull request (branch `claude/phase-15-achats-stock-rentabilite`), not merged; their two migrations are applied to the live project and verified (2026-12-23) |
+| **Last completed task** | Migrations 10 and 11 applied to the live project and verified (2026-12-23) |
 | **Current task** | None in progress |
-| **Current blockers** | Owner's approval for migrations 10 and 11 on the live project, then for the merge of the Phase 15 pull request; EAS login and physical-device testing (owner) |
+| **Current blockers** | Owner's approval for the merge of the Phase 15 pull request; EAS login and physical-device testing (owner) |
 | **Known bugs** | None known |
 | **Latest successful tests** | 2026-12-22 (Phases 15.2 to 15.7), on the owner's PC (Windows): typecheck 0 errors, lint 0 problems, `npm test` 28 suites / 359 tests passed, `npm run test:db` 598/598 SQL checks (PGlite), expo-doctor 20/20. In the cloud environment: `npm run test:db:pg` 606/606 on PostgreSQL 16, simultaneous requests included |
 | **Latest build status** | 2026-12-22 (Phases 15.2 to 15.7), on the owner's PC: `npx expo export` succeeded for **web**, **android** and **ios**. No signed native binary yet: EAS builds need the owner's Expo account. Not yet run on a physical device |
-| **Last Git commit** | On `main`: `3ba389a` (merge of pull request 3, Phase 15.1). Phases 15.2 to 15.7: one commit on branch `claude/phase-15-achats-stock-rentabilite` |
+| **Last Git commit** | On `main`: `3ba389a` (merge of pull request 3, Phase 15.1). Phases 15.2 to 15.7: branch `claude/phase-15-achats-stock-rentabilite` (pull request 4) |
 
 ---
 
@@ -789,7 +789,9 @@ Final review of pull request 1 asked for by the owner; four findings fixed with 
 - The two migrations were rehearsed on a temporary database with 3 products, 6 sales and 7 sale lines, with and without stock: existing data kept, 218 objects as expected, a second run refused without any change.
 - Second pass over the brief, same day: purchase typed as a total, price of a partly used purchase corrected (past sale unchanged), inventory difference, change of unit with a new price, "Stock insuffisant" in Vente, loss made offline and sent once, pages of 50 rows, category filter, widths of 320 and 1280 px. One fix: a corrected or partly cancelled purchase now also shows the amount counted in the total.
 - Committed on branch `claude/phase-15-achats-stock-rentabilite` with the owner's approval, pull request to `main` opened, not merged.
-- Not done: live project (migrations not applied), merge, physical phone.
+- Not done that day: live migrations, merge, physical phone.
+- 2026-12-23 (Tunis time), live project, with the owner's explicit approval, sales stopped and no operation waiting on the devices (confirmed by the owner). A JSON backup of the 11 tables was taken with one `SELECT`, checked and kept on the owner's PC, outside the repository. `20261223120000_purchases_losses.sql` was run once and checked (206 objects as expected, rows unchanged), then `20261223130000_profit_reports.sql` once. The read-only verification returned `VERDICT = COMPLET`: 218 objects as expected, 0 missing, 0 different, 0 in excess, the four consistency checks OK, 3 products, 6 sales, 7 sale lines and no stock row. The rows of the 11 tables were identical to the backup. No code or SQL file changed since the last test run, so its results stand.
+- Not done yet: merge, new screens with the live data, physical phone. The rollback and the restore of a backup were tried on temporary databases only, never on Supabase.
 
 ## H. Business Rules
 
@@ -904,7 +906,7 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 
 The first item is the exact next task.
 
-1. **Owner: approve migrations 10 and 11 on the live project** (new backup first; steps in "Supabase setup and database migrations"), then the merge of the Phase 15 pull request. Install the new app version after the migrations, then check a real purchase, a sale and its cancellation.
+1. **Owner: approve the merge of the Phase 15 pull request**, then install the new app version and check a real purchase, a sale and its cancellation.
 2. Owner: create a free Expo account, run the commands in "Production build (EAS)", install the preview APK on an Android phone and go through the device checklist.
 3. Recommended: test Phases 4–11 on an Android phone with Expo Go (`npx expo start`, scan the QR code): airplane mode during sales, notifications (permission, closing reminder, taps), "Partager le rapport PDF" (native share sheet).
 
