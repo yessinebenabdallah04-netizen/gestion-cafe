@@ -11,10 +11,6 @@ import type { Milli, ProductStock, StockMovement, StockUnit } from '@/types/mode
 import type { ManualMovementType, SettingsValues } from './validation';
 
 const STOCK_COLUMNS = 'product_id, tracking, unit, quantity_milli, min_milli, per_sale_milli, purchase_price_millimes';
-const MOVEMENT_COLUMNS =
-  'id, seq, product_id, product_name_snapshot, type, unit, quantity_milli, before_milli, after_milli, reason, sale_id, created_by, occurred_at, created_at';
-
-export const MOVEMENTS_PAGE_SIZE = 50;
 
 /** React Native sets no limit of its own: without this, a stalled connection would never answer. */
 export const STOCK_TIMEOUT_MS = 10_000;
@@ -25,7 +21,7 @@ class StockTimeoutError extends Error {
 }
 
 /** Runs a request, and gives up (cancelling it) after STOCK_TIMEOUT_MS. */
-async function limited<T>(request: (signal: AbortSignal) => PromiseLike<T>): Promise<T> {
+export async function limited<T>(request: (signal: AbortSignal) => PromiseLike<T>): Promise<T> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
@@ -54,7 +50,7 @@ export async function fetchStock(): Promise<StockRow[]> {
 }
 
 /** Starts or updates the tracking of a product. `id` makes a retry harmless. */
-export async function saveStockSettings(id: string, productId: string, values: SettingsValues): Promise<void> {
+export async function saveStockSettings(id: string, productId: string, values: SettingsValues & { unit_cost_millimes?: Millimes }): Promise<void> {
   const { error } = await limited((signal) =>
     requireSupabase()
       .rpc('configure_stock', { p: { id, product_id: productId, tracking: true, ...values } })
@@ -88,6 +84,7 @@ export type MovementPayload = {
   total_cost_millimes?: Millimes;
   purchase_date?: BusinessDate;
   reference?: string;
+  supplier?: string;
 };
 
 /** Called by the synchronisation engine, which has its own time limit (sync.ts). */
@@ -95,22 +92,6 @@ export async function recordMovement(payload: MovementPayload): Promise<StockMov
   const { data, error } = await requireSupabase().rpc('record_stock_movement', { p: payload });
   if (error) throw error;
   return data as StockMovement;
-}
-
-/** The journal, latest first, one page at a time. */
-export async function fetchMovements(
-  productId: string | null,
-  before: number | null = null,
-  limit = MOVEMENTS_PAGE_SIZE,
-): Promise<StockMovement[]> {
-  const { data, error } = await limited((signal) => {
-    let query = requireSupabase().from('stock_movements').select(MOVEMENT_COLUMNS);
-    if (productId) query = query.eq('product_id', productId);
-    if (before !== null) query = query.lt('seq', before);
-    return query.order('seq', { ascending: false }).limit(limit).abortSignal(signal);
-  });
-  if (error) throw error;
-  return data as StockMovement[];
 }
 
 export type Consumption = { product_id: string; product_name: string; unit: StockUnit; consumed_milli: Milli };

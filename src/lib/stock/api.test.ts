@@ -1,5 +1,5 @@
 /** What the stock API sends to Supabase: reads and the server functions only, never a direct write. */
-import { fetchConsumption, fetchMovements, fetchStock, recordMovement, saveStockSettings, STOCK_TIMEOUT_MS, stopTracking } from './api';
+import { fetchConsumption, fetchStock, recordMovement, saveStockSettings, STOCK_TIMEOUT_MS, stopTracking } from './api';
 import { STOCK_MESSAGES, stockErrorMessage } from './messages';
 
 const mockCalls: { method: string; args: unknown[] }[] = [];
@@ -51,17 +51,8 @@ it('passes refusals through with their hint', async () => {
   ).rejects.toMatchObject({ hint: 'stock_conflict' });
 });
 
-it('pages the journal from the last movement seen', async () => {
-  mockResult = { data: [], error: null };
-  await fetchMovements('p1', 42);
-  expect(argsOf('eq')).toEqual([['product_id', 'p1']]);
-  expect(argsOf('lt')).toEqual([['seq', 42]]);
-  expect(argsOf('order')).toEqual([['seq', { ascending: false }]]);
-});
-
 it.each([
   ['stock', () => fetchStock()],
-  ['journal', () => fetchMovements(null)],
   ['consumption', () => fetchConsumption('2026-12-01', '2026-12-02')],
   ['settings', () => saveStockSettings('m', 'p1', { unit: 'kg', min_milli: 0, per_sale_milli: 1, purchase_price_millimes: null, quantity_milli: 0 })],
   ['stop', () => stopTracking('m', 'p1')],

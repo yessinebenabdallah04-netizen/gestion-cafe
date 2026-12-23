@@ -6,11 +6,15 @@ import { BarChart } from '@/components/stats/BarChart';
 import { CategoryPerformance } from '@/components/stats/CategoryPerformance';
 import { KpiGrid } from '@/components/stats/KpiGrid';
 import { PeriodSelector } from '@/components/stats/PeriodSelector';
+import { ProfitSection } from '@/components/profit/ProfitSection';
 import { ProductPerformance } from '@/components/stats/ProductPerformance';
 import { RangeSheet } from '@/components/stats/RangeSheet';
 import { AppText, Card, EmptyState, ErrorState, LoadingState, Screen } from '@/components/ui';
 import { toBusinessDate } from '@/lib/dates';
 import { formatMillimes } from '@/lib/money';
+import { useKeyedData } from '@/lib/closing/useKeyedData';
+import { fetchProfitReport } from '@/lib/profit/api';
+import { profitErrorMessage } from '@/lib/profit/messages';
 import { STATS_MESSAGES } from '@/lib/stats/messages';
 import {
   comparisonLabel,
@@ -48,7 +52,13 @@ export default function StatisticsScreen() {
   const [period, setPeriod] = useState<Period>(() => periodContaining('day', today, today));
   const [rangeOpen, setRangeOpen] = useState(false);
   const { report, error, loading, refreshing, reload, refresh } = useStatsReport(period);
-  useFocusRefresh(refresh);
+  const profit = useKeyedData(`${period.from}|${period.to}`, fetchProfitReport, profitErrorMessage);
+  const refreshProfit = profit.refresh;
+  const refreshAll = useCallback(() => {
+    refresh();
+    refreshProfit();
+  }, [refresh, refreshProfit]);
+  useFocusRefresh(refreshAll);
 
   const grouping = chartGrouping(period);
   const points = useMemo(() => (report ? chartPoints(report, grouping) : []), [report, grouping]);
@@ -63,7 +73,7 @@ export default function StatisticsScreen() {
   );
 
   return (
-    <Screen title="Statistiques" subtitle="Ventes validées uniquement" onRefresh={refresh} refreshing={refreshing}>
+    <Screen title="Statistiques" subtitle="Ventes validées uniquement" onRefresh={refreshAll} refreshing={refreshing}>
       <PeriodSelector
         period={period}
         today={today}
@@ -128,6 +138,7 @@ export default function StatisticsScreen() {
 
           <ProductPerformance products={report.products} />
           <CategoryPerformance categories={report.categories} />
+          <ProfitSection report={profit.data} error={profit.error} grouping={grouping} onRetry={profit.reload} />
           <View style={styles.bottom} />
         </>
       )}

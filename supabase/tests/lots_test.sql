@@ -294,7 +294,8 @@ create or replace function pg_temp.fix(p_id int, p_lot int, p_seen bigint, p_cos
   select public.set_lot_cost(jsonb_build_object('id', pg_temp.mid(p_id), 'lot_id', (select id from public.stock_lots where movement_id = pg_temp.mid(p_lot)), 'remaining_milli', p_seen) || p_cost)
 $$;
 select pg_temp.track(110, 11, 10000);
-select pg_temp.buy(111, 11, 5000, '2026-12-22', '{"unit_cost_millimes": 700}');
+-- Bought today, like the count above: the count stays first in FIFO order whatever the day of the run.
+select pg_temp.buy(111, 11, 5000, public.tunis_date(now())::text, '{"unit_cost_millimes": 700}');
 select pg_temp.sell(110, '2026-12-15T12:00:00Z', array[[11, 4]]);
 select pg_temp.fix(112, 110, 6000, '{"unit_cost_millimes": 500}');
 select pg_temp.expect_eq((select string_agg(remaining_milli || '@' || coalesce(remaining_cost_millimes::text, '?'), ' ' order by seq) from stock_lots where product_id = pg_temp.pid(11)), '0@? 5000@3500 6000@3000', 'the 6 remaining units get the cost, in a new lot');
@@ -310,7 +311,7 @@ select pg_temp.expect_eq((select remaining_milli || '@' || coalesce(remaining_co
 select pg_temp.fix(113, 110, 4000, '{"total_cost_millimes": 1999}');
 select pg_temp.expect_eq((select remaining_milli || '@' || remaining_cost_millimes || '/' || unit_cost_millimes from stock_lots where movement_id = pg_temp.mid(113)), '4000@1999/500', 'which can be completed in turn');
 select pg_temp.fix(114, 111, 5000, '{"unit_cost_millimes": 650}');
-select pg_temp.expect_eq((select n.remaining_cost_millimes || ':' || n.purchase_date || ':' || o.unit_cost_millimes || ':' || m.reason from stock_lots n join stock_lots o on o.id = n.replaces_lot_id join stock_movements m on m.id = n.movement_id where n.movement_id = pg_temp.mid(114)), '3250:2026-12-22:700:Coût d''achat corrigé', 'a wrong known cost is corrected the same way, the old lot keeps its own');
+select pg_temp.expect_eq((select n.remaining_cost_millimes || ':' || n.purchase_date || ':' || o.unit_cost_millimes || ':' || m.reason from stock_lots n join stock_lots o on o.id = n.replaces_lot_id join stock_movements m on m.id = n.movement_id where n.movement_id = pg_temp.mid(114)), '3250:' || public.tunis_date(now()) || ':700:Coût d''achat corrigé', 'a wrong known cost is corrected the same way, the old lot keeps its own');
 select cancel_sale(pg_temp.sid(111), null);
 select pg_temp.expect_eq((select remaining_milli || '@' || remaining_cost_millimes from stock_lots where movement_id = pg_temp.mid(112)), '6000@3000', 'a sale of a completed lot goes back to that lot');
 select pg_temp.expect_hint($$select pg_temp.fix(115, 112, 9000, '{"unit_cost_millimes": 1}')$$, 'stock_conflict', 'refused if the remaining quantity changed meanwhile');

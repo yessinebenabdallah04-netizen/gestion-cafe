@@ -25,10 +25,10 @@ export type Period = {
 export const MAX_PERIOD_DAYS = 366;
 
 export const PERIOD_KINDS: { kind: PeriodKind; label: string }[] = [
-  { kind: 'day', label: 'Jour' },
-  { kind: 'week', label: 'Semaine' },
-  { kind: 'month', label: 'Mois' },
-  { kind: 'custom', label: 'Période' },
+  { kind: 'day', label: 'Aujourd’hui' },
+  { kind: 'week', label: 'Cette semaine' },
+  { kind: 'month', label: 'Ce mois' },
+  { kind: 'custom', label: 'Période personnalisée' },
 ];
 
 const MONTHS = [

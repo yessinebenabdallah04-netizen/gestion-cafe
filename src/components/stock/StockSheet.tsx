@@ -3,40 +3,38 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { AppText, Button, Card, FormSheet, Notice } from '@/components/ui';
+import { AppText, Button, Card, DetailRow, FormSheet, Notice } from '@/components/ui';
+import { useKeyedData } from '@/lib/closing/useKeyedData';
 import { formatMillimes } from '@/lib/money';
 import { useOffline } from '@/lib/offline/OfflineProvider';
 import { stopTracking } from '@/lib/stock/api';
 import { MOVEMENT_LABELS, stockErrorMessage } from '@/lib/stock/messages';
-import { formatQuantity, stockValue } from '@/lib/stock/quantity';
+import { outcomeMessage, type OutcomeMessage } from '@/lib/stock/outcome';
+import { formatQuantity } from '@/lib/stock/quantity';
+import { fetchOpenLots } from '@/lib/stock/reports';
+import { useStockBlocked } from '@/lib/stock/useStockBlocked';
 import type { ManualMovementType } from '@/lib/stock/validation';
 import { spacing } from '@/theme';
 
+import { LotCosts } from './LotCosts';
 import { MovementForm } from './MovementForm';
+import { PurchaseForm } from './PurchaseForm';
 import { StockBadge } from './StockBadge';
 import { StockSettingsForm } from './StockSettingsForm';
 
-type Mode = 'view' | 'settings' | 'stop' | ManualMovementType;
+type Mode = 'view' | 'settings' | 'stop' | 'lots' | ManualMovementType;
 
 /** Everything about one product's stock: quantity, movements, settings, tracking on / off. */
 export function StockSheet({ product, onClose }: { product: { id: string; name: string }; onClose: () => void }) {
   const offline = useOffline();
   const item = offline.stock.items.find((i) => i.productId === product.id) ?? null;
   const [mode, setMode] = useState<Mode>('view');
-  const [message, setMessage] = useState<{ tone: 'success' | 'info' | 'danger'; text: string } | null>(null);
+  const [message, setMessage] = useState<OutcomeMessage | null>(null);
   const [stopping, setStopping] = useState(false);
 
-  // Settings are decided on the server, from its latest quantity: online, once this product's operations are sent.
-  const waiting =
-    offline.localMovements.some((m) => m.productId === product.id && (m.status === 'pending' || m.status === 'syncing')) ||
-    offline.localSales.some(
-      (s) => (s.status === 'pending' || s.status === 'syncing') && s.items.some((i) => i.productId === product.id),
-    );
-  const settingsBlocked = !offline.online
-    ? 'Hors ligne : l’activation et les réglages du stock demandent une connexion. Les entrées, sorties et corrections restent possibles.'
-    : waiting
-      ? 'Des opérations de ce produit attendent leur synchronisation : les réglages seront accessibles ensuite.'
-      : null;
+  const blocked = useStockBlocked(product.id, 'la modification des réglages et des prix');
+  const settingsBlocked = blocked && !offline.online ? `${blocked} Les achats, pertes, sorties et corrections restent possibles.` : blocked;
+  const lots = useKeyedData(product.id, fetchOpenLots, stockErrorMessage);
   const tracked = item?.tracking ? item : null;
 
   function open(next: Mode) {
@@ -58,7 +56,23 @@ export function StockSheet({ product, onClose }: { product: { id: string; name: 
     }
   }
 
-  const title = mode === 'view' || mode === 'stop' ? product.name : `${mode === 'settings' ? 'Réglages du stock' : MOVEMENT_LABELS[mode]} · ${product.name}`;
+  const title =
+    mode === 'view' || mode === 'stop'
+      ? product.name
+      : `${mode === 'settings' ? 'Réglages du stock' : mode === 'lots' ? 'Coût du stock' : MOVEMENT_LABELS[mode]} · ${product.name}`;
+
+  async function record(values: Parameters<typeof offline.recordMovement>[1]) {
+    if (!tracked) return { ok: false as const, message: 'Le stock de ce produit n’est plus suivi.' };
+    const result = await offline.recordMovement(tracked, values);
+    if (result.ok) {
+      lots.refresh();
+      setMode('view');
+      setMessage(outcomeMessage(result, values.type));
+    }
+    return result;
+  }
+  const unknownMilli = (lots.data ?? []).reduce((sum, l) => sum + (l.unit_cost_millimes === null ? l.remaining_milli : 0), 0);
+  const value = (lots.data ?? []).reduce((sum, l) => sum + (l.remaining_cost_millimes ?? 0), 0);
 
   return (
     <FormSheet visible title={title} onClose={onClose}>
@@ -69,30 +83,39 @@ export function StockSheet({ product, onClose }: { product: { id: string; name: 
           onCancel={() => open('view')}
           onSaved={async () => {
             await offline.refreshStock();
+            lots.refresh();
             setMode('view');
             setMessage({ tone: 'success', text: tracked ? 'Réglages enregistrés.' : 'Suivi du stock activé.' });
           }}
         />
-      ) : tracked && (mode === 'entry' || mode === 'exit' || mode === 'correction') ? (
-        <MovementForm
-          type={mode}
+      ) : tracked && mode === 'entry' ? (
+        <PurchaseForm
           item={tracked}
           onCancel={() => open('view')}
           onSubmit={async (values) => {
-            const result = await offline.recordMovement(tracked, values);
-            if (result.ok) {
-              setMode('view');
-              setMessage(
-                result.state === 'synced'
-                  ? { tone: 'success', text: `${MOVEMENT_LABELS[values.type]} enregistrée.` }
-                  : result.state === 'rejected'
-                    ? { tone: 'danger', text: result.movement.lastErrorMessage ?? 'Mouvement refusé par le serveur.' }
-                    : { tone: 'info', text: `${MOVEMENT_LABELS[values.type]} enregistrée sur cet appareil — En attente de synchronisation.` },
-              );
-            }
-            return result;
+            const result = await record(values);
+            return result.ok ? null : result.message;
           }}
         />
+      ) : tracked && (mode === 'exit' || mode === 'loss' || mode === 'correction') ? (
+        <MovementForm key={mode} type={mode} item={tracked} onCancel={() => open('view')} onSubmit={record} />
+      ) : tracked && mode === 'lots' ? (
+        <>
+          <AppText color="textSecondary">
+            Chaque achat garde son prix. Les ventes utilisent d’abord les lots les plus anciens, dans l’ordre ci-dessous.
+          </AppText>
+          <Notice tone="info" message={blocked ?? lots.error} />
+          <LotCosts
+            lots={lots.data ?? []}
+            blocked={blocked}
+            onChanged={() => {
+              lots.refresh();
+              setMode('view');
+              setMessage({ tone: 'success', text: 'Prix enregistré pour ce qui reste en stock.' });
+            }}
+          />
+          <Button label="Retour" variant="ghost" onPress={() => open('view')} fullWidth />
+        </>
       ) : (
         <>
           <Notice tone={message?.tone ?? 'info'} message={message?.text ?? null} onDismiss={() => setMessage(null)} />
@@ -111,18 +134,23 @@ export function StockSheet({ product, onClose }: { product: { id: string; name: 
                 ) : null}
               </Card>
               <View>
-                <Row label="Stock minimum" value={formatQuantity(tracked.minMilli, tracked.unit)} />
-                <Row label="Déduit par vente" value={formatQuantity(tracked.perSaleMilli, tracked.unit)} />
-                <Row
-                  label="Prix d’achat"
-                  value={tracked.purchasePriceMillimes === null ? 'Non renseigné' : formatMillimes(tracked.purchasePriceMillimes)}
-                />
-                {tracked.purchasePriceMillimes !== null ? (
-                  <Row label="Valeur estimée" value={formatMillimes(stockValue(tracked.quantityMilli, tracked.purchasePriceMillimes))} />
-                ) : null}
+                <DetailRow label="Stock minimum" value={formatQuantity(tracked.minMilli, tracked.unit)} />
+                <DetailRow label="Déduit par vente" value={formatQuantity(tracked.perSaleMilli, tracked.unit)} />
+                {lots.data ? <DetailRow label="Valeur au coût d’achat connu" value={formatMillimes(value)} /> : null}
+                {unknownMilli > 0 ? <DetailRow label="Stock sans coût connu" value={formatQuantity(unknownMilli, tracked.unit)} color="danger" /> : null}
               </View>
-              <Button label="Entrée de stock" icon="add-circle-outline" onPress={() => open('entry')} fullWidth />
-              <Button label="Sortie de stock" icon="remove-circle-outline" variant="secondary" onPress={() => open('exit')} disabled={tracked.quantityMilli === 0} fullWidth />
+              <Button label="Enregistrer un achat" icon="add-circle-outline" onPress={() => open('entry')} fullWidth />
+              {lots.data && lots.data.length > 0 ? (
+                <Button
+                  label={unknownMilli > 0 ? 'Compléter le coût d’achat' : 'Voir les lots et leurs prix'}
+                  icon="pricetag-outline"
+                  variant="secondary"
+                  onPress={() => open('lots')}
+                  fullWidth
+                />
+              ) : null}
+              <Button label="Déclarer une perte" icon="trash-outline" variant="secondary" onPress={() => open('loss')} disabled={tracked.quantityMilli === 0} fullWidth />
+              <Button label="Autre sortie de stock" icon="remove-circle-outline" variant="secondary" onPress={() => open('exit')} disabled={tracked.quantityMilli === 0} fullWidth />
               <Button label="Corriger après comptage" icon="clipboard-outline" variant="secondary" onPress={() => open('correction')} fullWidth />
             </>
           ) : (
@@ -182,19 +210,4 @@ export function StockSheet({ product, onClose }: { product: { id: string; name: 
   );
 }
 
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.row} accessible accessibilityLabel={`${label} : ${value}`}>
-      <AppText color="textSecondary" style={styles.flex}>
-        {label}
-      </AppText>
-      <AppText variant="subheading">{value}</AppText>
-    </View>
-  );
-}
-
-const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.xs },
-  block: { gap: spacing.sm },
-});
+const styles = StyleSheet.create({ block: { gap: spacing.sm } });

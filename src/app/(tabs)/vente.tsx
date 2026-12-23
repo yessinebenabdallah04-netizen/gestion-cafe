@@ -59,7 +59,6 @@ export default function SaleScreen() {
   const { cart, removed } = useMemo(() => syncCartWithProducts(rawCart, catalog.products), [rawCart, catalog.products]);
 
   // Tracked products are limited to the stock known on this device (Phase 14).
-  const stockByProduct = useMemo(() => new Map(stock.items.map((i) => [i.productId, i])), [stock.items]);
   const shortage = shortageMessage(cart, stock.items);
 
   /** A cart above the known stock is not accepted; the copy may be old, so the latest is requested. */
@@ -210,7 +209,6 @@ export default function SaleScreen() {
                   product={p}
                   width={tileWidth}
                   quantityInCart={quantityInCart(cart, p.id)}
-                  stock={stockByProduct.get(p.id)}
                   onPress={() => add(p.id)}
                 />
               ))}

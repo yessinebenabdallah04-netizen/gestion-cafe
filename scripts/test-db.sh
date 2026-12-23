@@ -21,7 +21,7 @@ echo "ok  - the migration and the report contain the same opening-lot rule"
 createdb "$DB"
 run "$DB" supabase/tests/00_local_auth_stub.sql
 for f in supabase/migrations/*.sql; do run "$DB" "$f"; done
-for t in schema_test auth_test catalog_test sales_test stats_test closing_test history_test offline_sync_test stock_test lots_test; do
+for t in schema_test auth_test catalog_test sales_test stats_test closing_test history_test offline_sync_test stock_test lots_test purchases_test; do
   check "$DB" "supabase/tests/$t.sql"
 done
 
@@ -36,6 +36,10 @@ check "${DB}_upgrade" supabase/tests/lots_upgrade_before.sql
 run "${DB}_upgrade" "$LOTS"
 check "${DB}_upgrade" supabase/tests/lots_upgrade_after.sql
 check "${DB}_upgrade" supabase/tests/preview_history_after.sql
+# Then the later migrations (Phase 15.3) on the same data.
+run "${DB}_upgrade" supabase/tests/purchases_upgrade_before.sql
+for f in supabase/migrations/*.sql; do [[ "$f" > "$LOTS" ]] && run "${DB}_upgrade" "$f"; done
+check "${DB}_upgrade" supabase/tests/purchases_upgrade_after.sql
 
 # Simultaneous requests: one connection each, all started together.
 OWNER=d1000000-0000-0000-0000-000000000001
@@ -66,4 +70,13 @@ expect "select count(*) from stock_lots where owner_id = '$OWNER'" "3" "8 simult
 for _ in $(seq 1 8); do as_owner "$(sale 100 3)" > /dev/null & done; wait
 expect "select quantity_milli from product_stock where owner_id = '$OWNER'" "3000" "8 simultaneous copies of one sale consume once"
 expect "select string_agg(-a.quantity_milli || '@' || -a.cost_millimes, ' ' order by a.position) from stock_lot_allocations a join stock_movements m on m.id = a.movement_id where m.sale_id = 'd6000000-0000-0000-0000-000000000100'" "1000@100 2000@600" "with one allocation, oldest lot first"
+
+# Phase 15.3: a purchase cancelled while it is being sold, and cancelled several times at once.
+as_owner "$(entry 4 4000 400)" > /dev/null
+PURCHASE=d5000000-0000-0000-0000-000000000004
+cancel() { echo "select cancel_purchase(jsonb_build_object('id', '$1', 'purchase_id', '$PURCHASE', 'remaining_milli', 4000))"; }
+for i in $(seq 1 8); do as_owner "$(cancel "d7000000-0000-0000-0000-$(printf %012d "$i")")" > /dev/null || true & done
+for i in $(seq 201 204); do as_owner "$(sale "$i" 1)" > /dev/null || true & done; wait
+expect "select count(*) from stock_movements where purchase_id = '$PURCHASE'" "1" "8 simultaneous cancellations of one purchase take it back once"
+expect "select (st.quantity_milli = sum(l.remaining_milli))::text || ' ' || (select coalesce(sum(remaining_milli), 0) from stock_lots where movement_id = '$PURCHASE') from product_stock st join stock_lots l using (product_id) where st.owner_id = '$OWNER' group by st.quantity_milli" "true 0" "sales made meanwhile leave stock and lots in agreement"
 echo 'CONCURRENCY TESTS PASSED'

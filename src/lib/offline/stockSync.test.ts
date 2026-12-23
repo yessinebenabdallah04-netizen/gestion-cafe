@@ -11,7 +11,7 @@ import type { MovementPayload, StockRow } from '@/lib/stock/api';
 import type { ManualMovementType, Purchase } from '@/lib/stock/validation';
 
 import { STOCK_INSUFFICIENT } from './classify';
-import { migrate, MIGRATIONS } from './schema';
+import { migrate, MIGRATIONS, SCHEMA_VERSION } from './schema';
 import { createSqlDb, type SqlValue } from './sqlDb';
 import * as stockStore from './stockStore';
 import * as store from './store';
@@ -86,14 +86,14 @@ function fakeServer(rows: StockRow[]) {
     if (failure) throw failure;
     if (journal.some((j) => j.id === m.id)) return { id: m.id };
     const s = stock.get(m.product_id)!;
-    if (m.type === 'exit' && s.quantity_milli < m.quantity_milli) {
+    if ((m.type === 'exit' || m.type === 'loss') && s.quantity_milli < m.quantity_milli) {
       throw { code: 'P0001', hint: 'stock_insufficient', message: `Stock insuffisant pour « ${s.name} »` };
     }
     if (m.type === 'correction' && m.expected_milli !== s.quantity_milli) {
       throw { code: 'P0001', hint: 'stock_conflict', message: `Le stock de « ${s.name} » a changé depuis votre comptage` };
     }
     const change =
-      m.type === 'entry' ? m.quantity_milli : m.type === 'exit' ? -m.quantity_milli : m.quantity_milli - s.quantity_milli;
+      m.type === 'entry' ? m.quantity_milli : m.type === 'exit' || m.type === 'loss' ? -m.quantity_milli : m.quantity_milli - s.quantity_milli;
     s.quantity_milli += change;
     journal.push({ id: m.id, type: m.type, product: m.product_id, change });
     return answer({ id: m.id });
@@ -384,7 +384,7 @@ describe('recording a movement', () => {
 });
 
 describe('purchases (Phase 15.1)', () => {
-  const bought = (over: Partial<Purchase> = {}): Purchase => ({ cost: { unitMillimes: 800 }, date: '2026-12-14', reference: 'BL-17', ...over });
+  const bought = (over: Partial<Purchase> = {}): Purchase => ({ cost: { unitMillimes: 800 }, date: '2026-12-14', reference: 'BL-17', supplier: 'Grossiste', ...over });
 
   it('keeps the purchase on the device and sends the same one at every attempt, before the sale that needs it', async () => {
     const { db, server, sync } = await setup([row('eau', 0)]);
@@ -395,7 +395,7 @@ describe('purchases (Phase 15.1)', () => {
     expect((await sync()).networkError?.code).toBe('timeout');
     expect(await sync()).toMatchObject({ synced: 1, movementsSynced: 1 });
     expect(server.received).toEqual([entry.id, entry.id, sale.id]);
-    expect(server.payloads[0]).toMatchObject({ unit_cost_millimes: 800, purchase_date: '2026-12-14', reference: 'BL-17' });
+    expect(server.payloads[0]).toMatchObject({ unit_cost_millimes: 800, purchase_date: '2026-12-14', reference: 'BL-17', supplier: 'Grossiste' });
     expect(server.payloads[1]).toEqual(server.payloads[0]);
     expect(server.payloads[0]).not.toHaveProperty('total_cost_millimes');
     expect(server.journal).toHaveLength(2);
@@ -409,6 +409,19 @@ describe('purchases (Phase 15.1)', () => {
     expect(stockStore.movementPayload(undated)).not.toHaveProperty('unit_cost_millimes');
     const free = await move(db, 'eau', 'entry', 1, undefined, bought({ cost: { totalMillimes: 0 }, date: null, reference: null }));
     expect(stockStore.movementPayload(free)).toMatchObject({ total_cost_millimes: 0 });
+  });
+
+  it('sends a loss as a loss, takes it from the known stock, and refuses more than the stock', async () => {
+    const { db, server, sync } = await setup([row('eau', 5)]);
+    await expect(move(db, 'eau', 'loss', 6)).rejects.toThrow('Stock insuffisant');
+    const loss = await move(db, 'eau', 'loss', 2);
+    expect(await quantity(db, 'eau')).toBe(3);
+    expect((await stockStore.getLocalMovement(db, loss.id))!.type).toBe('loss');
+    server.loseNextAnswer();
+    await sync();
+    await sync();
+    expect(server.payloads.map((p) => p.type)).toEqual(['loss', 'loss']);
+    expect(server.journal).toHaveLength(1);
   });
 
   it('refuses an invalid purchase and saves nothing', async () => {
@@ -468,10 +481,10 @@ describe('local database upgrade', () => {
     native.exec(`INSERT INTO local_stock_movements (id, owner_id, device_id, seq, product_id, product_name, type, unit, quantity_milli, occurred_at, status)
       VALUES ('waiting', '${OWNER}', 'dev-1', 7, 'eau', 'Eau', 'entry', 'bottle', 2000, '2026-12-14T10:00:00Z', 'pending')`);
     const db = wrap(native);
-    expect(await migrate(db)).toBe(4);
+    expect(await migrate(db)).toBe(SCHEMA_VERSION);
     const [waiting] = await stockStore.movementsToSync(db, OWNER);
     expect(waiting).toMatchObject({ id: 'waiting', quantityMilli: 2000, purchase: null });
     expect(stockStore.movementPayload(waiting)).not.toHaveProperty('unit_cost_millimes');
-    expect(await migrate(db)).toBe(4); // nothing more at the next start
+    expect(await migrate(db)).toBe(SCHEMA_VERSION); // nothing more at the next start
   });
 });

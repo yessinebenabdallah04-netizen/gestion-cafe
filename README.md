@@ -4,7 +4,7 @@
 > Every development session must start by reading it completely and end by updating it.
 > It must always describe the **real, verified** state of the codebase, not the planned one.
 
-**Last updated:** 2026-12-22 · **Source of truth:** GitHub `main`, and the local folder `C:\Users\MSI\Desktop\gestion-cafe` on the owner's PC (pull before working) · **Current phase:** Phase 15.1 done (purchase lots and FIFO costs: database and offline base, no screen), in a pull request from `claude/project-thread-8inymu`, **not merged**. Its migration is applied to the live project since 2026-12-22. **Not yet production-ready:** physical-device tests are still missing · **Next task:** see [J. Next Steps](#j-next-steps)
+**Last updated:** 2026-12-23 · **Source of truth:** GitHub `main`, and the local folder `C:\Users\MSI\Desktop\gestion-cafe` on the owner's PC (pull before working) · **Current phase:** Phase 15 complete in the code (15.2 to 15.7: purchases, stock management, movement history, statistics, profitability). Its two new migrations are **applied to the live project and verified** (2026-12-23, `COMPLET`), and the work is in a pull request (branch `claude/phase-15-achats-stock-rentabilite`), **not merged** yet. **Not yet production-ready:** physical-device tests are still missing · **Next task:** see [J. Next Steps](#j-next-steps)
 
 ---
 
@@ -19,10 +19,13 @@ A French mobile app (Android, iOS, plus a web build used for testing) for **one 
 | Sign-in | Email + password for the single owner (account created in the Supabase dashboard; no sign-up screen). Session kept on the device in secure storage (Android Keystore / iOS Keychain); every screen except Connexion is protected. |
 | Produits et catégories | Create, edit, reorder, deactivate products and categories; prices typed in DT, stored in millimes, max 10 000 DT. |
 | Vente | Product grid → sale sheet → confirmation. Every sale is saved on the device first, then sent to the server (works offline). |
-| Accueil / Stats | Today vs yesterday; day, week, month or custom period with comparisons, charts, product and category figures. Gross revenue only, always labelled "ce n'est pas le bénéfice". |
+| Accueil / Stats | Today vs yesterday; today, this week, this month or custom period with comparisons, charts, product and category figures. Then known cost of sales, gross profit and margin, stock value, purchases, losses, and charts by day and month (Phase 15). |
 | Historique | Sales by day, details, cancellation with reason (not on a closed day), filters (period, status, product, sale number) with a summary. |
 | Clôture | Review the day's figures, confirm once; the closing is stored as a frozen snapshot with an integrity fingerprint; history of closings; French A4 PDF to share or save. Warns before closing when sales of that day are still on the device (waiting or refused), because they can no longer be added afterwards. |
-| Stock | Optional, per product: quantity, unit, minimum, purchase price; entries, reductions and corrections; automatic deduction by sales and restoration by cancellations; low-stock and out-of-stock alerts; estimated value; consumption; full movement history. Products without tracking are sold exactly as before. |
+| Stock | Optional, per product: quantity, unit, minimum; table with value, known or unknown cost, last movement and status; losses, other exits, corrections after a count; automatic deduction by sales and restoration by cancellations; low-stock, out-of-stock, unknown-cost and anomaly alerts; consumption. Products without tracking are sold exactly as before. |
+| Achats | Each purchase (quantity, unit price or total, date, supplier, invoice, note) is a lot with its own cost, used first in, first out. History, detail, status, safe correction and cancellation. Works offline. |
+| Historique des mouvements | Every stock movement with its cost and origin; filters by period, product, category and type; search; detail with the lots used. |
+| Rentabilité | Sales, costs, gross profit and margin, by product and category, with how reliable each figure is. Net profit is shown as not available: charges are not entered in the app. |
 | Synchronisation | Connection state, sales and stock movements waiting to be sent, operations refused by the server ("Action requise", kept unchanged), manual "Synchroniser maintenant". |
 | Notifications | Optional local notifications (sync result, Action requise, pending reminder, daily closing reminder at a chosen Tunis time, stock alerts). Off until the owner turns them on. |
 
@@ -67,8 +70,12 @@ The schema is in `supabase/migrations/` and must be applied **once, in file-name
 7. `20261211180000_sales_history.sql` — history filters (read-only)
 8. `20261221120000_stock_management.sql` — stock settings, movement journal, stock check in `record_sale`, restoration in `cancel_sale` (Phase 14)
 9. `20261222120000_stock_lots_fifo.sql` — purchase lots, FIFO costs of sales, restoration to the original lots (Phase 15.1; needs file 8)
+10. `20261223120000_purchases_losses.sql` — losses, supplier, cancellation and correction of a purchase (Phase 15.3 / 15.4; needs file 9)
+11. `20261223130000_profit_reports.sql` — read-only reports: stock, purchases, movements, profit (Phase 15.2, 15.5 to 15.7; needs file 10)
 
-New project: follow "How to set up Supabase" in section C (create the project, run the 9 files in the SQL Editor, turn off public sign-ups, create the owner user **after** the migrations). The live project has all 9 files: files 1 to 7 since 2026-12-11, files 8 (Phase 14) and 9 (Phase 15.1) since 2026-12-22, both confirmed by the owner with read-only checks (file 8: 81 objects as expected; file 9: `COMPLET`, 194 objects as expected, none missing, different or in excess). **Do not run any of them again** (files 8 and 9 stop with `relation "product_stock" already exists` and `relation "stock_movements_id_owner_key" already exists`, and change nothing).
+New project: follow "How to set up Supabase" in section C (create the project, run the 11 files in the SQL Editor, turn off public sign-ups, create the owner user **after** the migrations). The live project has all 11 files: files 1 to 7 since 2026-12-11, files 8 (Phase 14) and 9 (Phase 15.1) since 2026-12-22, files 10 and 11 (Phases 15.2 to 15.7) since 2026-12-23 (Tunis time). Files 8 and 9 were confirmed by the owner with read-only checks (file 8: 81 objects as expected; file 9: `COMPLET`, 194 objects as expected, none missing, different or in excess). **Do not run any of them again** (files 8 to 11 stop with an "already exists" error and change nothing).
+
+**Files 10 and 11 on the live project:** applied once each, in order, on 2026-12-23 at the owner's request, after a verified backup and with sales stopped. The read-only verification returned `COMPLET` (218 objects as expected, none missing, different or in excess), and the rows of the 11 tables were identical to the backup. The app version of `main` is expected to keep working with them. On another project, **install the Phase 15 app version only after both files:** before that, its new screens say that the function is not installed, and a loss would be refused.
 
 Deploying a future migration safely:
 1. Add a new file `supabase/migrations/<YYYYMMDDHHMMSS>_<name>.sql`; never edit a file that is already applied.
@@ -233,7 +240,7 @@ The café owner **manually registers every product sold**. From those records th
 - Daily, weekly, monthly and custom-period statistics.
 - Daily closing reports (exportable as PDF and shareable).
 
-**Revenue = gross revenue (chiffre d'affaires brut), not net profit.** Since Phase 15.1 the purchase cost of sales is recorded (FIFO); gross profit screens are planned in Phase 15.7. Net profit (salaries, rent…) stays out of scope.
+**Revenue = gross revenue (chiffre d'affaires brut), not net profit.** Since Phase 15.1 the purchase cost of sales is recorded (FIFO); gross profit is shown in Statistiques and Rentabilité (Phases 15.6 and 15.7). Net profit (salaries, rent…) stays out of scope: the app says it is not available.
 
 **Inventory was not part of the MVP** (Phases 1–13). The owner asked for it in Phase 14; it is optional per product (see "Inventory management" in section C).
 
@@ -403,7 +410,7 @@ The full architecture, folder tree, decisions, data model, sync strategy, test p
 - A sale deducts *quantity sold × "quantité déduite par vente"* (1 by default; for example 0,007 kg of coffee per express). Each sold product has its own stock: there are no recipes sharing an ingredient between products.
 - Status: *Rupture de stock* at 0 (or not enough left for one sale), *Stock faible* at or below the minimum, otherwise *Disponible*. Stock never goes below 0.
 - Cancelling a sale gives back what **that sale** deducted, read from its own movements, even if the settings changed since. A sale made before tracking gives back nothing. If the unit changed since the sale, even if it was changed back, the stock was counted again in between: nothing is added and the movement says to check the stock. If tracking is stopped, the quantity is given back, and resuming asks for a new count anyway.
-- Estimated value = stock × purchase price for products that have one. It is labelled as an estimate, neither revenue nor profit.
+- Since Phase 15, the value of the stock comes from the cost of its lots, no longer from the price in the settings.
 - Changing the unit, or resuming a stopped tracking, needs a new count.
 
 **Atomicity and duplicates.** `record_sale` takes the per-owner lock, returns the existing sale for a known id, checks every tracked product, then writes the sale, its lines, the deductions and the movements in one transaction: all or nothing. Movements also carry an id made on the device, and a known id returns the recorded movement.
@@ -423,7 +430,7 @@ The full architecture, folder tree, decisions, data model, sync strategy, test p
 **How to test.** `npx jest src/lib/stock src/lib/offline src/lib/notifications` and `npm run test:db` (`stock_test.sql`).
 
 ### Purchase lots and FIFO costs (Phase 15.1)
-Database and offline base only: no screen shows or asks for a cost yet (Phases 15.3 to 15.7).
+The screens that use it are described in "Purchases, stock reports and profitability" below.
 
 **Database** (migration `20261222120000_stock_lots_fifo.sql`). `products`, `product_stock`, `sales`, `sale_items`, `daily_closures`, `record_sale`, `cancel_sale` and the statistics functions are unchanged; `stock_movements` only gains a unique constraint.
 - `stock_lots`: one row per quantity that entered the stock: product, movement, order (`seq`), source (`purchase`, `opening`, `correction`, `legacy`, `restored`), stock date (`stock_date`), purchase date (null when nobody gave it, never invented), reference, quantity received and remaining, unit cost, total cost, remaining cost, origin of the cost (`cost_source`: `entered`, `recorded_price` = "prix enregistré", `completed`), lot it replaces (`replaces_lot_id`), status (`available` / `exhausted`), creation time. The cost of a lot never changes.
@@ -439,14 +446,41 @@ Database and offline base only: no screen shows or asks for a cost yet (Phases 1
 - **Unknown cost is null, never zero.** An entry without a price and stock found by a count are unknown. Zero is stored only when it is sent explicitly as a cost.
 - **Opening lots.** The migration gives each product with stock one `legacy` lot, dated from its last count (without one: its oldest movement; without any movement: the day its stock settings were created, and `movement_id` is null). Its cost is the purchase price recorded in the settings if that price is above zero and the history proves that the unit never changed; a missing price, a price of zero, a changed unit or an incomplete history gives an unknown cost and never stops the migration. Later, a price typed with the very first count is used in the same way. Changing the price in the settings changes no lot, and past sales get no cost.
 - **Proof that the unit never changed.** The app writes one `initial` movement at the first count and another at each unit change, so for data written by the app "exactly one" is enough. It proves nothing if the database was edited by hand, so the rule also requires that count to be the first movement, every movement in today's unit and an unbroken history up to today's quantity; otherwise the report says "Historique insuffisant — à vérifier" (or "Unité changée" when a movement in another unit exists). The rule is the same text in the migration and in the report, between the `opening-lot-rule` marks: change both together, `npm run test:db` refuses any difference.
-- **Unknown costs in reports (Phases 15.2 and 15.7):** sales whose cost is not `complete` stay in the sales statistics and are left out of profit, with a warning. They are never recalculated.
-- **Completing or correcting a cost** (`set_lot_cost`, no button before Phase 15.6): what remains of the lot moves to a new lot with the right cost and the same place in the FIFO order, through a movement of quantity zero. The old lot, its allocations and past sale costs never change; a past sale cancelled later goes back to the old lot. Needs a connection; refused (`stock_conflict`) if the remaining quantity changed meanwhile. **Reports that count purchases or entries must skip lots with a `replaces_lot_id`.**
+- **Unknown costs in reports:** sales whose cost is not `complete` stay in the sales statistics and are left out of profit, with a warning. They are never recalculated.
+- **Completing or correcting a cost** (`set_lot_cost`, button in the product's stock sheet and in the purchase): what remains of the lot moves to a new lot with the right cost and the same place in the FIFO order, through a movement of quantity zero. The old lot, its allocations and past sale costs never change; a past sale cancelled later goes back to the old lot. Needs a connection; refused (`stock_conflict`) if the remaining quantity changed meanwhile. **Reports that count purchases or entries must skip lots with a `replaces_lot_id`.**
 
 **Server functions, new optional fields:** `record_stock_movement` (entries only): `unit_cost_millimes` or `total_cost_millimes`, `purchase_date`, `reference`. `configure_stock` (first count or new unit): `unit_cost_millimes` or `total_cost_millimes`. New function `set_lot_cost`: `id`, `lot_id`, `remaining_milli` (what the owner saw), `unit_cost_millimes` or `total_cost_millimes`.
 
 **Offline.** The phone never computes a cost: it sends operations in order and the server applies FIFO. Local database version 4 adds the cost, date and reference of an entry to `local_stock_movements`; `MovementValues.purchase` carries them. Cancellations still need a connection. **Apply the migration before releasing an app that sends costs:** the Phase 14 function would ignore them silently.
 
 **How to test.** `npm run test:db` (`lots_test.sql`, and the migration on existing Phase 14 data: `lots_upgrade_before.sql` / `lots_upgrade_after.sql`, which also compare the read-only report with the lots really created; `preview_history_before.sql` / `preview_history_after.sql`: the report and the migration on incomplete histories), `npm run test:db:pg` (same, plus simultaneous requests on a real PostgreSQL), `npx jest src/lib/offline`.
+
+### Purchases, stock reports and profitability (Phases 15.2 to 15.7)
+**Database** (migrations `20261223120000_purchases_losses.sql` and `20261223130000_profit_reports.sql`; no existing row is changed).
+- **A purchase is a stock entry and its lot**, not a second table that could disagree with the stock. `stock_movements` gains `supplier` and `purchase_id` (the purchase that a cancellation refers to), and two types: `loss` and `purchase_cancel`.
+- `cancel_purchase` takes back what remains of a purchase from its own lots. What was sold or lost keeps its lot and its cost. Nothing is deleted. If a sale cancelled later gives stock back to that purchase, it can be cancelled again.
+- `replace_purchase` corrects a purchase nobody has used: cancelled and entered again in one transaction. Once it is partly used, only the price of what remains can be corrected (`set_lot_cost`).
+- Read-only reports (security invoker, RLS, owner filter): `stock_report`, `purchases_report`, `movements_report`, `profit_report`.
+
+**Screens.** `src/app/achats.tsx`, `mouvements.tsx`, `rentabilite.tsx`, the Stock tab and the section "Coûts, bénéfice et stock" of Statistiques. Achats, Historique and Rentabilité open from the Stock tab. Vente shows only name, selling price, quantity and total: no stock, purchase price or profit; the refusal "Stock insuffisant" stays.
+
+**Calculation rules.**
+- Only validated sales count. Revenue includes every sale, whatever its cost.
+- **Gross profit = revenue of the lines whose cost is completely known − FIFO cost of these same lines.** Margin = that profit ÷ that revenue. A line partly or fully of unknown cost is left out as a whole, its revenue is shown as "sans coût connu", and the profit is labelled "partiel". Without any known cost the profit is "Non calculable", never the revenue minus zero.
+- Purchases, cost of sales, losses and stock value are four different figures. A purchase becomes a cost only when the goods leave the stock, so purchases are never added to the cost of sales.
+- Losses, other exits and missing stock found by a count are shown at their FIFO cost, separately; they are **not** deducted from gross profit.
+- Stock value = remaining cost of the lots whose cost is known, products whose tracking is stopped included. With unknown costs it is marked incomplete.
+- A purchase counts on its purchase date (or the day it was entered), at its corrected cost, without its cancelled part. For every product: purchases + counted stock = sold + lost + missing + remaining.
+- Net profit is not available: operating expenses, rent and other charges have no entry form.
+- Periods use `Africa/Tunis` days; the monthly chart shows the twelve months that end with the period.
+
+**Forms.** A purchase needs a price above zero, per unit or in total, or the explicit choice "Prix inconnu". Quantity above zero, no future date. A loss needs a reason. The purchase price in the stock settings is asked only when stock is counted (first count, change of unit).
+
+**Offline.** Purchases, losses, exits and corrections are saved on the device and sent in order, once. Reports, settings, price correction and cancellation need a connection. Local database version 5 adds the supplier and the loss flag; waiting operations are kept.
+
+**How to use it.** Stock → touch a product → activate, count, type its purchase price. Then *Nouvel achat* for each delivery, *Déclarer une perte* for breakage, *Corriger après comptage* for an inventory. *Compléter le coût d'achat* gives a price to what remains without one: past sales stay unknown.
+
+**How to test.** `npm run test:db` (`purchases_test.sql`, and `purchases_upgrade_before.sql` / `purchases_upgrade_after.sql`: the two migrations on existing data), `npm run test:db:pg` (same, plus simultaneous requests), `npx jest src/lib/stock src/lib/profit src/lib/offline`.
 
 ### Main dependencies (installed)
 `expo ~58.1.4`, `expo-router ~58.1.1`, `react-native 0.88.2`, `react 19.3.0`, `@expo/vector-icons ^15.0.2`, `react-native-safe-area-context`, `react-native-screens`, `react-native-gesture-handler`, `react-native-reanimated`, `expo-crypto ~58.0.9` (device-generated sale UUIDs, Phase 6), `expo-print ~58.0.9`, `expo-sharing ~58.0.24` (config plugin added to `app.json`) and `expo-file-system ~58.0.17` (closing PDF, Phase 8), `expo-sqlite ~58.0.19` (local database, also used by the Supabase session storage) `expo-network ~58.0.6` (connection state, Phase 10) and `expo-notifications ~58.1.12` (local notifications, config plugin in `app.json`, Phase 11). Dev: `typescript ~6.0.3`, `jest ^30`, `jest-expo ~58.0.17`, `eslint ^9`, `eslint-config-expo ~58.0.4`.
@@ -455,7 +489,7 @@ Database and offline base only: no screen shows or asks for a cost yet (Phases 1
 
 ## D. Project Structure
 
-**Current real structure (2026-12-21, Phase 14):**
+**Current real structure (2026-12-22, Phase 15):**
 
 ```
 gestion-cafe/
@@ -475,7 +509,7 @@ gestion-cafe/
 ├── supabase/
 │   ├── migrations/         SQL schema, RLS and functions
 │   ├── reports/            Read-only queries for the SQL Editor: opening_lots_preview.sql
-│   └── tests/              Local auth stub (mimics Supabase default grants), schema_test.sql, auth_test.sql, catalog_test.sql, sales_test.sql, stats_test.sql, closing_test.sql, history_test.sql, offline_sync_test.sql, stock_test.sql, lots_test.sql, lots_upgrade_before.sql, lots_upgrade_after.sql, preview_history_before.sql, preview_history_after.sql
+│   └── tests/              Local auth stub (mimics Supabase default grants), schema_test.sql, auth_test.sql, catalog_test.sql, sales_test.sql, stats_test.sql, closing_test.sql, history_test.sql, offline_sync_test.sql, stock_test.sql, lots_test.sql, lots_upgrade_before.sql, lots_upgrade_after.sql, preview_history_before.sql, preview_history_after.sql, purchases_test.sql, purchases_upgrade_before.sql, purchases_upgrade_after.sql
 └── src/
     ├── app/                Expo Router screens
     │   ├── _layout.tsx     Root stack, AuthProvider, protected routes
@@ -484,15 +518,18 @@ gestion-cafe/
     │   ├── produits.tsx    Products and categories (Phase 5)
     │   ├── cloture.tsx     Daily closing (Phase 8)
     │   ├── clotures/       index (closing history), [date] (one closing) (Phase 8)
-    │   ├── mouvements.tsx  Stock movement history (Phase 14)
+    │   ├── achats.tsx      Purchases (Phase 15.3)
+    │   ├── mouvements.tsx  Stock movement history with costs, filters and search (Phases 14, 15.5)
+    │   ├── rentabilite.tsx Profitability (Phase 15.7)
     │   └── synchronisation.tsx  Sync status, queue, "Synchroniser maintenant" (Phase 10)
-    ├── components/ui/      Design-system components (+ TextField, Chip, FormSheet, Notice)
+    ├── components/ui/      Design-system components (+ TextField, Chip, FormSheet, Notice, Badge, DetailRow, Section)
     ├── components/catalog/ ProductForm, CategoryForm, DeleteButton, FormError
     ├── components/sales/   ProductTile, QuantityStepper, CartSheet, SaleDetailSheet, HistoryFilterSheet, HistorySummaryCard
-    ├── components/stats/   BarChart, KpiGrid, ChangeBadge, PeriodSelector, RangeSheet, ProductPerformance, CategoryPerformance, ShareRow
+    ├── components/stats/   BarChart, KpiGrid, ChangeBadge, PeriodSelector, PeriodFilter, RangeSheet, ProductPerformance, CategoryPerformance, ShareRow
     ├── components/closing/ ClosingSummaryView, ClosingDetails, ConfirmCloseSheet, DayNavigator, CafeNameCard
     ├── components/offline/ SyncStatusBar (+ PendingSalesNote), LocalSaleList, LocalSaleSheet
-    ├── components/stock/  StockBadge, StockAlertCard, MovementList, MovementForm, StockSettingsForm, StockSheet (Phase 14)
+    ├── components/stock/  StockBadge, StockAlertCard, MovementList, MovementForm, StockSettingsForm, StockSheet (Phase 14), JournalList, LotCosts, PurchaseForm, PurchaseSheet, PurchaseDetailSheet, PurchaseBadge (Phase 15)
+    ├── components/profit/ ProfitHero, ProfitRowList, CostShares, ProfitSection (Phase 15)
     ├── components/notifications/ NotificationSettingsCard (Phase 11)
     ├── lib/                money.ts, dates.ts, errors.ts, supabase.ts, supabase-config.ts (+ tests)
     │   ├── auth/           AuthProvider.tsx, messages.ts (+ test)
@@ -500,7 +537,8 @@ gestion-cafe/
     │   ├── sales/          cart.ts, messages.ts, filters.ts, api.ts, useSales.ts (+ tests)
     │   ├── stats/          periods.ts, report.ts, api.ts, messages.ts, useStatsReport.ts, useFocusRefresh.ts (+ tests)
     │   ├── closing/        closing.ts, unsent.ts, api.ts, pdf.ts, share.ts, messages.ts, useKeyedData.ts, useClosings.ts (+ tests)
-    │   ├── stock/          quantity, stock, validation, messages, api (+ tests) (Phase 14)
+    │   ├── stock/          quantity, stock, validation, messages, api (Phase 14), reports, table, outcome, useStockBlocked (Phase 15) (+ tests)
+    │   ├── profit/         report, api, messages (+ tests) (Phase 15)
     │   ├── offline/        sqlDb, schema, store, stockStore, classify, sync, status, text, catalogSource, expoDb, testDb, OfflineProvider, useSaleCatalog (+ tests)
     │   └── notifications/  prefs, rules, controller, platform, expoPlatform, NotificationsProvider (+ tests)
     └── types/models.ts     Row types of the database tables
@@ -531,13 +569,14 @@ Legend: `[x]` implemented **and verified** · `[ ]` not done. Phases follow the 
 - [x] **Phase 13** — Branding and Android release preparation (owner's brief, 2026-12-12). Owner's logo traced as a vector (94–95 % pixel overlap) and rendered into the icon, adaptive icon (foreground / background), themed monochrome icon, splash (`#003F2E`), notification icon and favicon; Expo's placeholder iOS icon removed. Session tokens moved to expo-secure-store (chunked, with a one-time move of the old session; 9 unit tests). Android permissions trimmed (`SYSTEM_ALERT_WINDOW` and storage removed), secure storage excluded from backups, no Face ID text. `eas.json` validated (preview APK, production AAB). Final Android manifest checked with `expo config --type introspect`. **Not tested on a physical phone; secure storage cannot run in the web build, so session restore on Android is covered by unit tests only. No APK built: EAS is not logged in on the PC.**
 - [x] **Phase 14** — Inventory management (owner's brief, 2026-12-21): see "Inventory management" in section C. Verified by 91 new SQL checks and 54 more unit tests, by a concurrency check on PostgreSQL 16 (20 identical requests → one sale and one deduction; 20 simultaneous sales of 3 with 28 left → 9 accepted, 11 refused, 1 left; 10 simultaneous cancellations → restored once), and in the web build at 390 px against a local PostgreSQL with these migrations: activation, entry, coffee in kg, sale, insufficient stock, sale and entry without the server, restart, synchronisation in order without duplicates, a sale and a correction refused after another device changed the stock, resend, cancellation, closing. **Not tested on a physical phone. Migration applied to the live Supabase project on 2026-12-22.**
 - [x] **Phase 15.1** — Purchase lots and FIFO costs, database and offline base (owner's brief, 2026-12-22): see "Purchase lots and FIFO costs" in section C. Opening lots use the recorded purchase price when it is reliable (owner's decision, 2026-12-22). Verified by 139 new SQL checks, 6 simultaneous-request checks on PostgreSQL 16 and 4 more unit tests. **Migration applied to the live project on 2026-12-22 by the owner, verification `COMPLET` (194 objects).**
-- [ ] **Phase 15.2** — Stock and profitability reports (SQL)
-- [ ] **Phase 15.3** — Purchase form (quantity, price, date), online and offline
-- [ ] **Phase 15.4** — Vente without the stock line; purchase and selling price in Produits
-- [ ] **Phase 15.5** — Statistics entry page and Statistiques des ventes
-- [ ] **Phase 15.6** — Statistiques du stock (lots, value, entries and exits)
-- [ ] **Phase 15.7** — Statistiques de rentabilité (gross profit and margin)
-- [ ] **Phase 15.8** — Final checks of Phase 15
+- [x] **Phase 15.2** — Stock and profitability calculations (SQL reports)
+- [x] **Phase 15.3** — Purchases: form, history, detail, correction, cancellation, online and offline
+- [x] **Phase 15.4** — Stock table, losses, adjustments, alerts; Vente without the stock line
+- [x] **Phase 15.5** — Movement history: filters, search, costs, detail
+- [x] **Phase 15.6** — Statistics: costs, profit, stock value and charts
+- [x] **Phase 15.7** — Profitability screen
+
+Phases 15.2 to 15.7 follow the owner's brief of 2026-12-22 (evening), which replaced the earlier split. See "Purchases, stock reports and profitability" in section C. **Code complete and tested; migrations 10 and 11 applied to the live project and verified on 2026-12-23; the new screens not yet opened with the live data; nothing tested on a physical phone.**
 
 Every screen shows real data from Supabase; no fake or hard-coded figures.
 
@@ -547,14 +586,14 @@ Every screen shows real data from Supabase; no fake or hard-coded figures.
 
 | Item | Status |
 |---|---|
-| **Current phase** | Phase 15.1 complete, its migration applied to the live project and verified (`COMPLET`); pull request open from `claude/project-thread-8inymu`, its merge waits for the owner |
-| **Last completed task** | Phase 15.1, purchase lots and FIFO costs, live migration included (2026-12-22) |
+| **Current phase** | Phase 15 complete in the code (15.1 to 15.7). Phase 15.1 is merged and live; 15.2 to 15.7 are in a pull request (branch `claude/phase-15-achats-stock-rentabilite`), not merged; their two migrations are applied to the live project and verified (2026-12-23) |
+| **Last completed task** | Migrations 10 and 11 applied to the live project and verified (2026-12-23) |
 | **Current task** | None in progress |
-| **Current blockers** | Owner's review and merge of the Phase 15.1 pull request; owner's approval to start Phase 15.2; EAS login and physical-device testing (owner) |
+| **Current blockers** | Owner's approval for the merge of the Phase 15 pull request; EAS login and physical-device testing (owner) |
 | **Known bugs** | None known |
-| **Latest successful tests** | In the cloud environment (Linux, Node 22), 2026-12-22 (Phase 15.1): typecheck 0 errors, lint 0 problems, `npm test` 26 suites / 341 tests passed, `npm run test:db` 513/513 SQL checks (PGlite), `npm run test:db:pg` 519/519 on PostgreSQL 16 (the same 513 + 6 with simultaneous requests). `npx expo-doctor` 18/20: the two others (app.json schema, React Native Directory) need Expo servers blocked by that environment's network; `app.json` and `package.json` are unchanged. On the owner's PC the same day: expo-doctor 20/20, typecheck, lint, 341 app tests and 513 SQL checks passed |
-| **Latest build status** | 2026-12-22 (Phase 15.1): `npx expo export` succeeded for **web**, **android** and **ios**. No signed native binary yet: EAS builds need the owner's Expo account. Not yet run on a physical device |
-| **Last Git commit** | On `main`: `2b2eb1e` ("chore: link Expo EAS project"). Phase 15.1 is one commit on `claude/project-thread-8inymu`, not merged |
+| **Latest successful tests** | 2026-12-22 (Phases 15.2 to 15.7), on the owner's PC (Windows): typecheck 0 errors, lint 0 problems, `npm test` 28 suites / 359 tests passed, `npm run test:db` 598/598 SQL checks (PGlite), expo-doctor 20/20. In the cloud environment: `npm run test:db:pg` 606/606 on PostgreSQL 16, simultaneous requests included |
+| **Latest build status** | 2026-12-22 (Phases 15.2 to 15.7), on the owner's PC: `npx expo export` succeeded for **web**, **android** and **ios**. No signed native binary yet: EAS builds need the owner's Expo account. Not yet run on a physical device |
+| **Last Git commit** | On `main`: `3ba389a` (merge of pull request 3, Phase 15.1). Phases 15.2 to 15.7: branch `claude/phase-15-achats-stock-rentabilite` (pull request 4) |
 
 ---
 
@@ -741,6 +780,19 @@ Final review of pull request 1 asked for by the owner; four findings fixed with 
 - 2026-12-22, final preparation of the live migration (still not applied). Migration file read again in full: no change needed. The owner validated a JSON backup of the live rows (kept on their PC, outside the repository; sign-in accounts and structure not included) and reported the 9 read-only pre-migration checks as OK. The migration was then rehearsed on a temporary PostgreSQL 16 database loaded with that backup: 3 products, 6 sales and 7 sale lines identical before and after, no lot created, all 194 objects as expected, a second run refused without any change, then a tracked sale (FIFO cost 3.700 DT), its cancellation and the cancellation of an old sale worked. On the owner's PC: web, Android and iOS exports succeeded; typecheck, lint, 341 app tests and 513 SQL checks passed; 519/519 on PostgreSQL 16.
 - 2026-12-22, live project: the owner applied `20261222120000_stock_lots_fifo.sql` in the SQL Editor, then ran the read-only verification, and reported `VERDICT = COMPLET` (194 objects as expected, 0 missing, 0 different, 0 in excess, every data and consistency check OK). No code or SQL file changed since the last test run, so its results stand. Not done yet: a sale and a cancellation in the app on the live project, physical phone.
 
+### 2026-12-22 — Session 17: Phases 15.2 to 15.7
+- Phase 15.1 merged (pull request 3, `3ba389a`), then the rest of Phase 15 built on it from the owner's evening brief.
+- Created: the two migrations of 2026-12-23, `purchases_test.sql`, `purchases_upgrade_before.sql`, `purchases_upgrade_after.sql`, the screens `achats.tsx` and `rentabilite.tsx`, `src/components/profit/`, `src/lib/profit/`, and the new files of `src/components/stock/`, `src/lib/stock/` and `src/components/ui/` listed in section D.
+- Rewritten: Stock tab, movement history. Extended: Statistiques (new section, period names), `BarChart` (values below zero), stock sheet and settings, offline schema (version 5). Vente: the stock line was removed from the tiles.
+- Choices left open by the brief: a purchase is a stock entry, without a second table; a price of zero is refused; a sale line partly of unknown cost is left out of profit as a whole; losses are shown separately from gross profit; no entry of charges.
+- Checked in the exported web app (Chromium, 420 px) against a temporary local PostgreSQL 16 + PostgREST with made-up products and simulated sign-in: count, purchase, wrong price corrected, FIFO sale over two lots (3.700 DT), unknown cost, loss, price completed for the rest only, filters and search, partial profit of 3.300 DT on 9.000 DT of sales, sale cancelled, partly used purchase cancelled, purchase made offline and sent once. Without the two migrations, sales still work and the new screens say what is missing.
+- The two migrations were rehearsed on a temporary database with 3 products, 6 sales and 7 sale lines, with and without stock: existing data kept, 218 objects as expected, a second run refused without any change.
+- Second pass over the brief, same day: purchase typed as a total, price of a partly used purchase corrected (past sale unchanged), inventory difference, change of unit with a new price, "Stock insuffisant" in Vente, loss made offline and sent once, pages of 50 rows, category filter, widths of 320 and 1280 px. One fix: a corrected or partly cancelled purchase now also shows the amount counted in the total.
+- Committed on branch `claude/phase-15-achats-stock-rentabilite` with the owner's approval, pull request to `main` opened, not merged.
+- Not done that day: live migrations, merge, physical phone.
+- 2026-12-23 (Tunis time), live project, with the owner's explicit approval, sales stopped and no operation waiting on the devices (confirmed by the owner). A JSON backup of the 11 tables was taken with one `SELECT`, checked and kept on the owner's PC, outside the repository. `20261223120000_purchases_losses.sql` was run once and checked (206 objects as expected, rows unchanged), then `20261223130000_profit_reports.sql` once. The read-only verification returned `VERDICT = COMPLET`: 218 objects as expected, 0 missing, 0 different, 0 in excess, the four consistency checks OK, 3 products, 6 sales, 7 sale lines and no stock row. The rows of the 11 tables were identical to the backup. No code or SQL file changed since the last test run, so its results stand.
+- Not done yet: merge, new screens with the live data, physical phone. The rollback and the restore of a backup were tried on temporary databases only, never on Supabase.
+
 ## H. Business Rules
 
 1. **Currency is TND** (Tunisian dinar, DT).
@@ -754,6 +806,7 @@ Final review of pull request 1 asked for by the owner; four findings fixed with 
 9. **Offline sales must not be lost.**
 10. **Synchronisation must prevent duplicate transactions** (device-generated unique IDs, idempotent sync).
 11. **The cost of a sale is FIFO, recorded once and never recalculated** (Phase 15.1). An unknown cost is shown as unknown, never counted as zero.
+12. **Gross profit covers only the sales whose cost is known, and says so** (Phase 15). Purchases are never added to the cost of sales. A purchase is cancelled or corrected without touching what was already sold.
 
 Calculation rules from the spec:
 
@@ -792,8 +845,9 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 - Statistics, history, closing and PDF need the connection; offline they show their error state (Vente keeps working).
 - In the build environment `npx expo install` cannot reach `api.expo.dev`; use `EXPO_OFFLINE=1 npx expo install <pkg>` there. On your own computer the normal command works.
 
-- Stock (Phase 14): each product has its own stock, without recipes (two products cannot share one ingredient); the purchase price in the settings is an estimate for the Stock screen (since Phase 15.1 the real costs are in the lots; it only serves as the cost of the opening lot); settings and activation need a connection. Between two devices, an offline sale is only checked when it reaches the server, so it can be refused then. If stock is counted on one device while another still holds offline sales, those sales are deducted after the count: synchronise every device before counting. An offline sale of a product whose tracking starts later is deducted when it arrives.
-- Costs (Phase 15.1): until Phase 15.3 a stock entry has an unknown cost, because no screen asks for it; only the price typed with the first count is used. The recorded price is one figure: if the stock was bought at several prices, the opening lot cannot show it. `set_lot_cost` completes or corrects what remains, but has no button before Phase 15.6, and sales already made with an unknown cost stay out of profit for good. The date of an entry without a purchase date comes from the phone, like its time.
+- Stock (Phase 14): each product has its own stock, without recipes (two products cannot share one ingredient); the purchase price in the settings is not the price of later purchases (the real costs are in the lots; it is asked only with a count and serves as the cost of that stock); settings and activation need a connection. Between two devices, an offline sale is only checked when it reaches the server, so it can be refused then. If stock is counted on one device while another still holds offline sales, those sales are deducted after the count: synchronise every device before counting. An offline sale of a product whose tracking starts later is deducted when it arrives.
+- Costs: sales made with an unknown cost stay out of profit for good, even if the price of the rest is completed later. The recorded price is one figure: if the stock was bought at several prices, the first lot cannot show it. The date of an entry without a purchase date comes from the phone, like its time.
+- Profit (Phase 15): prepared drinks have no recipe, so the cost of an express is only that of the one stock it is linked to. There is no entry of charges, so no net profit. Stock found by a count has an unknown cost until the owner completes it. In the web version only, a screen never opened since the page was loaded cannot open without a connection (its code is downloaded on demand); reload the page once the connection is back. A purchase is for one product: an invoice with several products is typed as several purchases with the same reference.
 - An owner account that has sales cannot be deleted from the Supabase dashboard (`sale_items` keeps its products, since Phase 3).
 
 - The closing warning knows only the sales of the device that closes: another phone with unsent sales must be synchronised first.
@@ -852,7 +906,7 @@ Additional rules: a deactivated product cannot be sold but stays in old reports;
 
 The first item is the exact next task.
 
-1. **Owner: review and merge the Phase 15.1 pull request.** Its migration is already live and verified: do not run it again. The app version of `main` works with it, and the new one needs it. When activating a product, type its purchase price with the first count: it becomes the cost of that stock. Then **Phase 15.2** (SQL reports on stock and profitability, read-only, no screen), only with the owner's approval. Verify it with SQL tests: sales whose cost is not complete are left out of profit and counted in a warning.
+1. **Owner: approve the merge of the Phase 15 pull request**, then install the new app version and check a real purchase, a sale and its cancellation.
 2. Owner: create a free Expo account, run the commands in "Production build (EAS)", install the preview APK on an Android phone and go through the device checklist.
 3. Recommended: test Phases 4–11 on an Android phone with Expo Go (`npx expo start`, scan the QR code): airplane mode during sales, notifications (permission, closing reminder, taps), "Partager le rapport PDF" (native share sheet).
 

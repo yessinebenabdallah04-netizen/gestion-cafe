@@ -4,20 +4,26 @@ import { useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { SyncStatusBar } from '@/components/offline/SyncStatusBar';
-import { LocalMovementList, MovementList } from '@/components/stock/MovementList';
+import { JournalList } from '@/components/stock/JournalList';
+import { LocalMovementList } from '@/components/stock/MovementList';
+import { PurchaseSheet } from '@/components/stock/PurchaseSheet';
 import { StockBadge } from '@/components/stock/StockBadge';
 import { StockSheet } from '@/components/stock/StockSheet';
-import { AppText, Button, Card, Chip, EmptyState, ErrorState, Notice, Screen } from '@/components/ui';
-import { useCatalog } from '@/lib/catalog/useCatalog';
+import { AppText, Badge, Button, Card, Chip, EmptyState, ErrorState, Notice, Screen, Section } from '@/components/ui';
 import { useKeyedData } from '@/lib/closing/useKeyedData';
 import { addDays, formatDateTimeFr, toBusinessDate } from '@/lib/dates';
+import { useCatalog } from '@/lib/catalog/useCatalog';
 import { formatMillimes } from '@/lib/money';
 import { useOffline } from '@/lib/offline/OfflineProvider';
 import { useFocusRefresh } from '@/lib/stats/useFocusRefresh';
-import { fetchConsumption, fetchMovements } from '@/lib/stock/api';
-import { STOCK_MESSAGES, stockErrorMessage } from '@/lib/stock/messages';
+import { profitErrorMessage } from '@/lib/profit/messages';
+import { fetchConsumption } from '@/lib/stock/api';
+import { MOVEMENT_LABELS, STOCK_MESSAGES, stockErrorMessage } from '@/lib/stock/messages';
+import type { OutcomeMessage } from '@/lib/stock/outcome';
 import { formatQuantity } from '@/lib/stock/quantity';
-import { needsAttention, summarizeStock, type StockItem } from '@/lib/stock/stock';
+import { fetchJournal, fetchStockReport, NO_JOURNAL_FILTERS } from '@/lib/stock/reports';
+import { summarizeStock } from '@/lib/stock/stock';
+import { inView, knownStockValue, stockTable, type StockLine, type StockView } from '@/lib/stock/table';
 import { colors, radius, spacing } from '@/theme';
 
 const PERIODS = [
@@ -29,7 +35,16 @@ const RECENT_MOVEMENTS = 5;
 
 type Selected = { id: string; name: string };
 
-const loadRecent = () => fetchMovements(null, null, RECENT_MOVEMENTS);
+const VIEWS: { view: StockView; label: string }[] = [
+  { view: 'all', label: 'Tous' },
+  { view: 'alerts', label: 'À réapprovisionner' },
+  { view: 'unknown', label: 'Coût inconnu' },
+  { view: 'untracked', label: 'Non suivis' },
+  { view: 'anomalies', label: 'Anomalies' },
+];
+
+const loadRecent = () => fetchJournal(NO_JOURNAL_FILTERS, null, RECENT_MOVEMENTS);
+const loadReport = () => fetchStockReport();
 /** key = "2026-12-15|2026-12-21" */
 const loadConsumption = (key: string) => {
   const [from, to] = key.split('|');
@@ -39,36 +54,35 @@ const loadConsumption = (key: string) => {
 export default function StockScreen() {
   const offline = useOffline();
   const { stock, refreshStock } = offline;
-  const catalog = useCatalog();
   const [selected, setSelected] = useState<Selected | null>(null);
   const [days, setDays] = useState<number>(7);
   const today = toBusinessDate();
   const consumption = useKeyedData(`${addDays(today, 1 - days)}|${today}`, loadConsumption, stockErrorMessage);
-  const recent = useKeyedData('recent', loadRecent, stockErrorMessage);
+  const recent = useKeyedData('recent', loadRecent, profitErrorMessage);
+  const report = useKeyedData('stock', loadReport, profitErrorMessage);
+  const { products, categories, refresh: refreshCatalog } = useCatalog();
+  const [view, setView] = useState<StockView>('all');
+  const [buying, setBuying] = useState(false);
+  const [message, setMessage] = useState<OutcomeMessage | null>(null);
 
-  const refreshCatalog = catalog.refresh;
+  const refreshReport = report.refresh;
   const refreshConsumption = consumption.refresh;
   const refreshRecent = recent.refresh;
   const refreshAll = useCallback(() => {
     void refreshStock();
+    refreshReport();
     refreshCatalog();
     refreshConsumption();
     refreshRecent();
-  }, [refreshStock, refreshCatalog, refreshConsumption, refreshRecent]);
+  }, [refreshStock, refreshReport, refreshCatalog, refreshConsumption, refreshRecent]);
   useFocusRefresh(refreshAll);
 
   const summary = useMemo(() => summarizeStock(stock.items), [stock.items]);
-  const alerts = useMemo(() => needsAttention(stock.items), [stock.items]);
-  const others = useMemo(
-    () => stock.items.filter((i) => i.tracking && !alerts.includes(i)).sort((a, b) => a.name.localeCompare(b.name, 'fr')),
-    [stock.items, alerts],
-  );
-  const untracked = useMemo(() => {
-    const tracked = new Set(stock.items.filter((i) => i.tracking).map((i) => i.productId));
-    return catalog.products.filter((p) => p.is_active && !tracked.has(p.id));
-  }, [stock.items, catalog.products]);
+  const lines = useMemo(() => stockTable(stock.items, report.data, { products, categories }), [stock.items, report.data, products, categories]);
+  const visible = lines.filter((l) => inView(l, view));
+  const value = knownStockValue(report.data);
+  const unknown = lines.filter((l) => inView(l, 'unknown')).length;
   const waiting = offline.localMovements.filter((m) => m.status !== 'synced');
-  const open = (i: StockItem) => setSelected({ id: i.productId, name: i.name });
 
   if (stock.updatedAt === null && stock.error) {
     return (
@@ -94,22 +108,42 @@ export default function StockScreen() {
 
       <View style={styles.hero}>
         <AppText variant="caption" style={styles.heroLabel}>
-          Valeur estimée du stock
+          Valeur du stock (coût d’achat connu)
         </AppText>
         <AppText variant="amount" style={styles.heroValue}>
-          {formatMillimes(summary.valueMillimes)}
+          {value === null ? '—' : formatMillimes(value)}
         </AppText>
         <AppText variant="caption" style={styles.heroLabel}>
-          {STOCK_MESSAGES.estimatedValue}
-          {summary.withoutPrice > 0
-            ? ` ${summary.withoutPrice} produit${summary.withoutPrice > 1 ? 's' : ''} sans prix d’achat, non compté${summary.withoutPrice > 1 ? 's' : ''}.`
-            : ''}
+          {value === null
+            ? report.error
+              ? 'La valeur s’affiche avec une connexion au serveur.'
+              : 'Calcul de la valeur…'
+            : STOCK_MESSAGES.stockValue}
         </AppText>
+        {value !== null && waiting.length > 0 ? (
+          <AppText variant="caption" style={styles.heroLabel}>
+            Les opérations en attente de synchronisation ne sont pas encore comprises dans la valeur.
+          </AppText>
+        ) : null}
+        {unknown > 0 ? (
+          <AppText variant="caption" style={styles.heroAlert}>
+            Valeur incomplète : {unknown} produit{unknown > 1 ? 's' : ''} avec un coût d’achat inconnu.
+          </AppText>
+        ) : null}
         <View style={styles.figures}>
           <Figure label="Produits suivis" value={summary.tracked} />
           <Figure label="Stock faible" value={summary.low} />
           <Figure label="Rupture" value={summary.out} />
         </View>
+      </View>
+
+      <Notice tone={message?.tone ?? 'info'} message={message?.text ?? null} onDismiss={() => setMessage(null)} />
+      {report.error && offline.online ? <Notice tone="info" message={report.error} /> : null}
+      <Button label="Nouvel achat" icon="add-circle-outline" onPress={() => setBuying(true)} fullWidth />
+      <View style={styles.links}>
+        <Button label="Achats" icon="basket-outline" variant="secondary" onPress={() => router.push('/achats')} />
+        <Button label="Historique" icon="list-outline" variant="secondary" onPress={() => router.push('/mouvements')} />
+        <Button label="Rentabilité" icon="trending-up-outline" variant="secondary" onPress={() => router.push('/rentabilite')} />
       </View>
 
       {waiting.length > 0 ? (
@@ -118,47 +152,31 @@ export default function StockScreen() {
         </Section>
       ) : null}
 
-      <Section title="Produits à surveiller">
-        {alerts.length > 0 ? (
-          <StockList items={alerts} onOpen={open} />
+      <Section title="Tableau de stock" note="Touchez un produit pour enregistrer un achat, une perte, un comptage, ou changer ses réglages.">
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+          {VIEWS.map((v) => {
+            const count = lines.filter((l) => inView(l, v.view)).length;
+            return v.view === 'anomalies' && count === 0 ? null : (
+              <Chip key={v.view} label={`${v.label} (${count})`} selected={view === v.view} onPress={() => setView(v.view)} />
+            );
+          })}
+        </ScrollView>
+        {visible.length > 0 ? (
+          <Card style={styles.list}>
+            {visible.map((line, i) => (
+              <StockRow key={line.productId} line={line} first={i === 0} onPress={() => setSelected({ id: line.productId, name: line.name })} />
+            ))}
+          </Card>
         ) : (
           <Card>
             <EmptyState
-              icon={summary.tracked > 0 ? 'checkmark-circle-outline' : 'cube-outline'}
-              title={summary.tracked > 0 ? 'Aucun produit à surveiller' : 'Aucun produit suivi'}
-              message={
-                summary.tracked > 0
-                  ? 'Tous les produits suivis sont au-dessus de leur stock minimum.'
-                  : 'Choisissez un produit ci-dessous et saisissez la quantité comptée pour activer son suivi.'
-              }
+              icon={view === 'all' ? 'cube-outline' : 'checkmark-circle-outline'}
+              title={view === 'all' ? (report.loading ? 'Chargement…' : 'Aucun produit') : 'Rien à signaler'}
+              message={view === 'all' ? 'Ajoutez vos produits dans Paramètres → Produits et catégories.' : 'Aucun produit dans cette liste.'}
             />
           </Card>
         )}
       </Section>
-
-      {others.length > 0 ? (
-        <Section title="Stock disponible">
-          <StockList items={others} onOpen={open} />
-        </Section>
-      ) : null}
-
-      {untracked.length > 0 ? (
-        <Section title="Produits sans suivi" note="Vendus sans limite de stock. Touchez un produit pour activer son suivi.">
-          <Card style={styles.list}>
-            {untracked.map((p, i) => (
-              <Pressable
-                key={p.id}
-                accessibilityRole="button"
-                accessibilityLabel={`${p.name}, stock non suivi. Activer`}
-                onPress={() => setSelected({ id: p.id, name: p.name })}
-                style={({ pressed }) => [styles.row, i > 0 && styles.border, pressed && styles.pressed]}>
-                <AppText style={styles.flex}>{p.name}</AppText>
-                <Ionicons name="add-circle-outline" size={22} color={colors.primary} />
-              </Pressable>
-            ))}
-          </Card>
-        </Section>
-      ) : null}
 
       <Section title="Consommation par les ventes" note="Quantités déduites par les ventes validées. Les ventes annulées ne comptent pas.">
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
@@ -195,7 +213,7 @@ export default function StockScreen() {
           <AppText color="textSecondary">Aucun mouvement pour le moment.</AppText>
         ) : (
           <>
-            <MovementList movements={recent.data} showProduct />
+            <JournalList rows={recent.data} />
             <Button
               label="Historique des mouvements"
               variant="secondary"
@@ -213,7 +231,19 @@ export default function StockScreen() {
           product={selected}
           onClose={() => {
             setSelected(null);
-            refreshRecent(); // settings changed there also leave a movement
+            refreshRecent(); // what was done there leaves a movement and changes the value
+            refreshReport();
+          }}
+        />
+      ) : null}
+      {buying ? (
+        <PurchaseSheet
+          onClose={() => setBuying(false)}
+          onSaved={(saved) => {
+            setBuying(false);
+            setMessage(saved);
+            refreshRecent();
+            refreshReport();
           }}
         />
       ) : null}
@@ -234,50 +264,54 @@ function Figure({ label, value }: { label: string; value: number }) {
   );
 }
 
-function StockList({ items, onOpen }: { items: readonly StockItem[]; onOpen: (item: StockItem) => void }) {
+function StockRow({ line, first, onPress }: { line: StockLine; first: boolean; onPress: () => void }) {
+  const { item } = line;
+  const quantity = item ? formatQuantity(item.quantityMilli, item.unit) : null;
+  const allUnknown = item !== null && line.unknownMilli > 0 && line.value === 0;
   return (
-    <Card style={styles.list}>
-      {items.map((item, i) => (
-        <Pressable
-          key={item.productId}
-          accessibilityRole="button"
-          accessibilityLabel={`${item.name}, ${formatQuantity(item.quantityMilli, item.unit)}. Gérer le stock`}
-          onPress={() => onOpen(item)}
-          style={({ pressed }) => [styles.row, i > 0 && styles.border, pressed && styles.pressed]}>
-          <View style={styles.product}>
-            <AppText variant="subheading">{item.name}</AppText>
-            <StockBadge item={item} />
-          </View>
-          <View style={styles.right}>
-            <AppText variant="subheading" style={styles.amount}>
-              {formatQuantity(item.quantityMilli, item.unit)}
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={item ? `${line.name}, ${quantity}. Gérer le stock` : `${line.name}, stock non suivi. Activer`}
+      onPress={onPress}
+      style={({ pressed }) => [styles.row, !first && styles.border, pressed && styles.pressed]}>
+      <View style={styles.product}>
+        <AppText variant="subheading">{line.active ? line.name : `${line.name} (désactivé)`}</AppText>
+        {line.category ? (
+          <AppText variant="caption" color="textSecondary">
+            {line.category}
+          </AppText>
+        ) : null}
+        <View style={styles.badges}>
+          {item ? <StockBadge item={item} /> : <Badge label="Non suivi" icon="eye-off-outline" tone="neutral" />}
+          {line.unknownMilli > 0 ? <Badge label="Coût inconnu" icon="help-circle-outline" tone="danger" /> : null}
+          {line.anomaly ? <Badge label="Anomalie : à recompter" icon="warning-outline" tone="danger" /> : null}
+        </View>
+        {line.last ? (
+          <AppText variant="caption" color="textSecondary">
+            {MOVEMENT_LABELS[line.last.type]} · {formatDateTimeFr(new Date(line.last.at))}
+          </AppText>
+        ) : null}
+      </View>
+      {item ? (
+        <View style={styles.right}>
+          <AppText variant="subheading" style={styles.amount}>
+            {quantity}
+          </AppText>
+          {item.minMilli > 0 ? (
+            <AppText variant="caption" color="textSecondary">
+              min. {formatQuantity(item.minMilli, item.unit)}
             </AppText>
-            {item.minMilli > 0 ? (
-              <AppText variant="caption" color="textSecondary">
-                min. {formatQuantity(item.minMilli, item.unit)}
-              </AppText>
-            ) : null}
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
-        </Pressable>
-      ))}
-    </Card>
-  );
-}
-
-function Section({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {
-  return (
-    <View style={styles.section}>
-      <AppText variant="subheading" accessibilityRole="header">
-        {title}
-      </AppText>
-      {note ? (
-        <AppText variant="caption" color="textSecondary">
-          {note}
-        </AppText>
+          ) : null}
+          {line.value !== null && !allUnknown ? (
+            <AppText variant="caption" color="textSecondary" style={styles.amount}>
+              {line.unknownMilli > 0 ? 'au moins ' : ''}
+              {formatMillimes(line.value)}
+            </AppText>
+          ) : null}
+        </View>
       ) : null}
-      {children}
-    </View>
+      <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+    </Pressable>
   );
 }
 
@@ -286,10 +320,12 @@ const styles = StyleSheet.create({
   hero: { backgroundColor: colors.brand, borderRadius: radius.lg, padding: spacing.lg, gap: spacing.xs },
   heroLabel: { color: colors.onBrandMuted },
   heroValue: { color: colors.onPrimary },
+  heroAlert: { color: colors.brandAccent, fontWeight: '700' },
+  links: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  badges: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   figures: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.md },
   figure: { flex: 1 },
   figureValue: { color: colors.brandAccent, fontVariant: ['tabular-nums'] },
-  section: { gap: spacing.sm },
   chips: { gap: spacing.sm },
   list: { padding: 0, gap: 0 },
   row: {

@@ -52,6 +52,8 @@ function RootNavigator() {
         <Stack.Screen name="cloture" options={{ title: 'Clôture de la journée' }} />
         <Stack.Screen name="clotures/index" options={{ title: 'Historique des clôtures' }} />
         <Stack.Screen name="clotures/[date]" options={{ title: 'Clôture' }} />
+        <Stack.Screen name="achats" options={{ title: 'Achats' }} />
+        <Stack.Screen name="rentabilite" options={{ title: 'Rentabilité' }} />
         <Stack.Screen name="mouvements" options={{ title: 'Historique des mouvements' }} />
         <Stack.Screen name="synchronisation" options={{ title: 'Synchronisation' }} />
       </Stack.Protected>

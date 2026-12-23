@@ -141,6 +141,12 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE local_stock_movements ADD COLUMN purchase_date TEXT CHECK (purchase_date IS NULL OR type = 'entry');
   ALTER TABLE local_stock_movements ADD COLUMN purchase_reference TEXT CHECK (purchase_reference IS NULL OR type = 'entry');
   `,
+  // Version 5 (Phase 15.3): supplier of a purchase, and losses. A loss is an exit with its own flag: the
+  // type column keeps the CHECK of version 2, so the table and its waiting rows are not rebuilt.
+  `
+  ALTER TABLE local_stock_movements ADD COLUMN supplier TEXT CHECK (supplier IS NULL OR type = 'entry');
+  ALTER TABLE local_stock_movements ADD COLUMN is_loss INTEGER NOT NULL DEFAULT 0 CHECK (is_loss = 0 OR (is_loss = 1 AND type = 'exit'));
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

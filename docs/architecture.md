@@ -123,3 +123,12 @@ Details and rules: README, section C, "Inventory management (Phase 14)".
 - The device sends operations in order and never computes a cost.
 
 Details and rules: README, section C, "Purchase lots and FIFO costs (Phase 15.1)".
+
+## 10. Purchases, reports and profitability (Phases 15.2 to 15.7)
+
+- A purchase is an `entry` movement and its lot. Supplier and link to the cancelled purchase are columns of `stock_movements`; the status is computed, never stored. The lots of a purchase, corrected ones included, share its `fifo_seq`.
+- `cancel_purchase` and `replace_purchase` go through `apply_stock_movement` like every other change, take only from the purchase's own lots, and compare the remaining quantity with what the owner saw.
+- Reports are read-only SQL functions (security invoker): figures are computed in the database, and the app checks and displays them. Profit uses only `sale_item_costs.cost_status = 'complete'`.
+- The device queues purchases and losses like other movements; reports and corrections need a connection.
+
+Details and rules: README, section C, "Purchases, stock reports and profitability (Phases 15.2 to 15.7)".

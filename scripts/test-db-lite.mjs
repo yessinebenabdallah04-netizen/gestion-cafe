@@ -28,6 +28,7 @@ const files = [
   'supabase/tests/offline_sync_test.sql',
   'supabase/tests/stock_test.sql',
   'supabase/tests/lots_test.sql',
+  'supabase/tests/purchases_test.sql',
 ];
 
 // The Phase 15.1 migration again, this time on a database that already holds Phase 14 data.
@@ -43,6 +44,10 @@ const upgrade = [
   LOTS,
   'supabase/tests/lots_upgrade_after.sql',
   'supabase/tests/preview_history_after.sql',
+  // Then the later migrations (Phase 15.3) on the same data.
+  'supabase/tests/purchases_upgrade_before.sql',
+  ...migrations.filter((f) => f > LOTS),
+  'supabase/tests/purchases_upgrade_after.sql',
 ];
 
 // psql meta-commands (\set, \o, \echo) are not SQL: drop them.
