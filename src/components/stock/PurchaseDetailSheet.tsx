@@ -7,7 +7,7 @@ import { AppText, Button, Card, DetailRow, FormSheet, Notice, TextField } from '
 import { priceInputFromMillimes } from '@/lib/catalog/validation';
 import { useKeyedData } from '@/lib/closing/useKeyedData';
 import { formatDateTimeFr } from '@/lib/dates';
-import { formatMillimes } from '@/lib/money';
+import { formatKnownCost, formatMillimes } from '@/lib/money';
 import { useOffline } from '@/lib/offline/OfflineProvider';
 import { formatFrDate } from '@/lib/stats/periods';
 import { stockErrorMessage } from '@/lib/stock/messages';
@@ -87,7 +87,7 @@ export function PurchaseDetailSheet({
         <DetailRow label="Enregistré le" value={formatDateTimeFr(new Date(p.occurredAt))} />
         <DetailRow label="Reste en stock" value={formatQuantity(p.remainingMilli, p.unit)} />
         {p.cancelledMilli > 0 ? <DetailRow label="Quantité annulée" value={formatQuantity(p.cancelledMilli, p.unit)} /> : null}
-        {p.cancelledMilli > 0 || p.costCorrected ? <DetailRow label="Compté dans les achats" value={formatMillimes(p.netCost)} /> : null}
+        {p.cancelledMilli > 0 || p.costCorrected ? <DetailRow label="Compté dans les achats" value={formatKnownCost(p.netCost, p.unknownMilli > 0)} /> : null}
         {p.costCorrected && p.unknownMilli > 0 ? <DetailRow label="Part sans coût connu" value={formatQuantity(p.unknownMilli, p.unit)} /> : null}
       </View>
 

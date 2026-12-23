@@ -13,7 +13,7 @@ import { AppText, Badge, Button, Card, Chip, EmptyState, ErrorState, Notice, Scr
 import { useKeyedData } from '@/lib/closing/useKeyedData';
 import { addDays, formatDateTimeFr, toBusinessDate } from '@/lib/dates';
 import { useCatalog } from '@/lib/catalog/useCatalog';
-import { formatMillimes } from '@/lib/money';
+import { formatKnownCost } from '@/lib/money';
 import { useOffline } from '@/lib/offline/OfflineProvider';
 import { useFocusRefresh } from '@/lib/stats/useFocusRefresh';
 import { profitErrorMessage } from '@/lib/profit/messages';
@@ -111,7 +111,7 @@ export default function StockScreen() {
           Valeur du stock (coût d’achat connu)
         </AppText>
         <AppText variant="amount" style={styles.heroValue}>
-          {value === null ? '—' : formatMillimes(value)}
+          {value === null ? '—' : formatKnownCost(value, unknown > 0)}
         </AppText>
         <AppText variant="caption" style={styles.heroLabel}>
           {value === null
@@ -304,8 +304,12 @@ function StockRow({ line, first, onPress }: { line: StockLine; first: boolean; o
           ) : null}
           {line.value !== null && !allUnknown ? (
             <AppText variant="caption" color="textSecondary" style={styles.amount}>
-              {line.unknownMilli > 0 ? 'au moins ' : ''}
-              {formatMillimes(line.value)}
+              {formatKnownCost(line.value, line.unknownMilli > 0)}
+            </AppText>
+          ) : null}
+          {line.unknownMilli > 0 ? (
+            <AppText variant="caption" color="textSecondary">
+              {formatQuantity(line.unknownMilli, item.unit)} sans coût connu
             </AppText>
           ) : null}
         </View>

@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, Card, DetailRow, FormSheet, Section } from '@/components/ui';
 import { formatDateTimeFr } from '@/lib/dates';
-import { formatMillimes } from '@/lib/money';
+import { formatKnownCost, formatMillimes } from '@/lib/money';
 import { formatFrDate } from '@/lib/stats/periods';
 import { MOVEMENT_LABELS, STOCK_MESSAGES } from '@/lib/stock/messages';
 import { formatChange, formatQuantity, UNITS } from '@/lib/stock/quantity';
@@ -25,7 +25,7 @@ const ICONS: Record<JournalRow['type'], keyof typeof Ionicons.glyphMap> = {
 /** "Coût : 2.500 DT", partial or unknown: never a zero in place of an unknown cost. */
 function costLabel(m: JournalRow): string {
   if (m.totalCost !== null) return formatMillimes(m.totalCost);
-  return m.knownCost > 0 ? `${formatMillimes(m.knownCost)} + part inconnue` : 'Coût inconnu';
+  return m.knownCost > 0 ? formatKnownCost(m.knownCost, true) : 'Coût inconnu';
 }
 
 /** What the movement comes from: the sale, the supplier, the invoice… or the note typed with it. */
@@ -66,6 +66,11 @@ export function JournalList({ rows }: { rows: readonly JournalRow[] }) {
               <AppText variant="caption" color="textSecondary" style={styles.amount}>
                 {costLabel(m)}
               </AppText>
+              {m.unknownMilli > 0 && m.knownCost > 0 ? (
+                <AppText variant="caption" color="textSecondary" style={styles.missing}>
+                  {formatQuantity(m.unknownMilli, m.unit)} sans coût connu
+                </AppText>
+              ) : null}
             </View>
           </Pressable>
         ))}
@@ -133,5 +138,6 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.7 },
   flex: { flex: 1 },
   right: { alignItems: 'flex-end', maxWidth: '45%' },
+  missing: { textAlign: 'right' },
   amount: { fontVariant: ['tabular-nums'], textAlign: 'right' },
 });

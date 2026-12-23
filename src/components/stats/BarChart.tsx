@@ -11,6 +11,8 @@ type BarChartProps<P extends Point> = {
   /** Value of each bar (integer: millimes or a count). A negative value is drawn under the zero line. */
   valueOf: (point: P) => number;
   formatValue: (value: number) => string;
+  /** Text of one bar when its value alone does not say it all (e.g. an unknown cost). */
+  textOf?: (point: P) => string;
   color: string;
   /** Spoken name of the chart, e.g. "Chiffre d'affaires par jour". */
   accessibilityLabel: string;
@@ -27,7 +29,7 @@ const LABEL_WIDTH = 34;
  * Simple, dependency-free bar chart built with views: readable on small
  * screens, works in Expo Go and on the web. Tap a bar to read its exact value.
  */
-export function BarChart<P extends Point>({ points, valueOf, formatValue, color, accessibilityLabel }: BarChartProps<P>) {
+export function BarChart<P extends Point>({ points, valueOf, formatValue, textOf, color, accessibilityLabel }: BarChartProps<P>) {
   const values = useMemo(() => points.map(valueOf), [points, valueOf]);
   const max = Math.max(0, ...values);
   const min = Math.min(0, ...values);
@@ -47,6 +49,8 @@ export function BarChart<P extends Point>({ points, valueOf, formatValue, color,
   // Label one bar out of `step` so labels never overlap.
   const step = Math.max(1, Math.ceil(LABEL_WIDTH / (scroll ? SCROLL_BAR_WIDTH : slot || LABEL_WIDTH)));
 
+  const textAt = (i: number) => (textOf ? textOf(points[i]) : formatValue(values[i]));
+
   const bars = points.map((point, i) => {
     const value = values[i];
     const room = value < 0 ? below : above;
@@ -56,7 +60,7 @@ export function BarChart<P extends Point>({ points, valueOf, formatValue, color,
       <Pressable
         key={point.key}
         accessibilityRole="button"
-        accessibilityLabel={`${point.title} : ${formatValue(value)}`}
+        accessibilityLabel={`${point.title} : ${textAt(i)}`}
         accessibilityState={{ selected: isSelected }}
         onPress={() => setSelectedKey(point.key)}
         style={[styles.column, scroll ? { width: SCROLL_BAR_WIDTH } : styles.flexColumn]}>
@@ -86,7 +90,7 @@ export function BarChart<P extends Point>({ points, valueOf, formatValue, color,
         <AppText variant="caption" color="textSecondary">
           {selected ? selected.title : ''}
         </AppText>
-        <AppText variant="subheading">{selected ? formatValue(values[index]) : ''}</AppText>
+        <AppText variant="subheading">{selected ? textAt(index) : ''}</AppText>
       </View>
       <View style={styles.plot} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
         <View style={styles.gridTop} />
