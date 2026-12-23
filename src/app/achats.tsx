@@ -11,7 +11,7 @@ import { PurchaseDetailSheet } from '@/components/stock/PurchaseDetailSheet';
 import { PurchaseSheet } from '@/components/stock/PurchaseSheet';
 import { AppText, Button, Card, Chip, EmptyState, ErrorState, LoadingState, Notice, Screen, Section, TextField } from '@/components/ui';
 import { toBusinessDate } from '@/lib/dates';
-import { formatMillimes } from '@/lib/money';
+import { formatKnownCost, formatMillimes } from '@/lib/money';
 import { useOffline } from '@/lib/offline/OfflineProvider';
 import { profitErrorMessage } from '@/lib/profit/messages';
 import { formatFrDate, periodContaining, type Period } from '@/lib/stats/periods';
@@ -93,7 +93,7 @@ export default function PurchasesScreen() {
               Total des achats
             </AppText>
             <AppText variant="amount" style={styles.heroValue}>
-              {formatMillimes(report.data.cost)}
+              {formatKnownCost(report.data.cost, report.data.unknownCount > 0)}
             </AppText>
             <AppText variant="caption" style={styles.heroLabel}>
               {`${report.data.count} achat${report.data.count > 1 ? 's' : ''}`}
@@ -136,7 +136,7 @@ function PurchaseLine({ purchase: p, first, onPress }: { purchase: PurchaseRow; 
   const cancelled = p.status === 'cancelled';
   // Price corrected or part cancelled: also say what the total of the page counts for this purchase.
   const counted =
-    !cancelled && p.netCost !== (p.totalCost ?? 0) ? `Compté : ${formatMillimes(p.netCost)}${p.unknownMilli > 0 ? ' + part inconnue' : ''}` : null;
+    !cancelled && p.netCost !== (p.totalCost ?? 0) ? `Compté : ${formatKnownCost(p.netCost, p.unknownMilli > 0)}` : null;
   return (
     <Pressable
       accessibilityRole="button"

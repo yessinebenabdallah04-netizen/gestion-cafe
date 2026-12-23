@@ -5,7 +5,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { AppText, Button, Card, DetailRow, FormSheet, Notice } from '@/components/ui';
 import { useKeyedData } from '@/lib/closing/useKeyedData';
-import { formatMillimes } from '@/lib/money';
+import { formatKnownCost } from '@/lib/money';
 import { useOffline } from '@/lib/offline/OfflineProvider';
 import { stopTracking } from '@/lib/stock/api';
 import { MOVEMENT_LABELS, stockErrorMessage } from '@/lib/stock/messages';
@@ -136,7 +136,7 @@ export function StockSheet({ product, onClose }: { product: { id: string; name: 
               <View>
                 <DetailRow label="Stock minimum" value={formatQuantity(tracked.minMilli, tracked.unit)} />
                 <DetailRow label="Déduit par vente" value={formatQuantity(tracked.perSaleMilli, tracked.unit)} />
-                {lots.data ? <DetailRow label="Valeur au coût d’achat connu" value={formatMillimes(value)} /> : null}
+                {lots.data ? <DetailRow label="Valeur au coût d’achat" value={formatKnownCost(value, unknownMilli > 0)} /> : null}
                 {unknownMilli > 0 ? <DetailRow label="Stock sans coût connu" value={formatQuantity(unknownMilli, tracked.unit)} color="danger" /> : null}
               </View>
               <Button label="Enregistrer un achat" icon="add-circle-outline" onPress={() => open('entry')} fullWidth />

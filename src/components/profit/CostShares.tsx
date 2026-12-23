@@ -1,10 +1,13 @@
 import { StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui';
-import { formatMillimes } from '@/lib/money';
+import { UNKNOWN_COST } from '@/lib/money';
 import { costShares, type ProfitReport } from '@/lib/profit/report';
 import { formatShare } from '@/lib/stats/report';
 import { colors, radius, spacing } from '@/theme';
+
+/** No share for a cost that is unknown: "0 %" would read as "nothing". */
+const shareOf = (r: { text: string; shareBp: number }) => (r.text === UNKNOWN_COST ? '—' : formatShare(r.shareBp));
 
 /** Where the known cost of the goods that left the stock went. */
 export function CostShares({ report }: { report: ProfitReport }) {
@@ -15,14 +18,14 @@ export function CostShares({ report }: { report: ProfitReport }) {
   return (
     <View style={styles.wrap}>
       {rows.map((r) => (
-        <View key={r.key} style={styles.row} accessible accessibilityLabel={`${r.label} : ${formatMillimes(r.cost)}, ${formatShare(r.shareBp)}`}>
+        <View key={r.key} style={styles.row} accessible accessibilityLabel={`${r.label} : ${r.text}, ${shareOf(r)}`}>
           <View style={styles.line}>
             <AppText style={styles.flex}>{r.label}</AppText>
             <AppText variant="subheading" style={styles.amount}>
-              {formatMillimes(r.cost)}
+              {r.text}
             </AppText>
             <AppText variant="caption" color="textSecondary" style={styles.share}>
-              {formatShare(r.shareBp)}
+              {shareOf(r)}
             </AppText>
           </View>
           <View style={styles.track}>

@@ -4,8 +4,8 @@ import { StyleSheet, View } from 'react-native';
 
 import { BarChart } from '@/components/stats/BarChart';
 import { AppText, Button, Card, LoadingState, Notice, StatCard } from '@/components/ui';
-import { formatMillimes } from '@/lib/money';
-import { formatMargin, monthPoints, profitOf, profitPoints, sortByProfit, type CostFigure, type ProfitPoint, type ProfitReport } from '@/lib/profit/report';
+import { formatKnownCost, formatMillimes } from '@/lib/money';
+import { costText, formatMargin, monthPoints, profitOf, profitPoints, soldCostText, sortByProfit, type CostFigure, type ProfitPoint, type ProfitReport } from '@/lib/profit/report';
 import type { ChartGrouping } from '@/lib/stats/report';
 import { colors, spacing } from '@/theme';
 
@@ -17,6 +17,9 @@ const TOP = 5;
 const revenueOf = (p: ProfitPoint) => p.revenue;
 const profitValue = (p: ProfitPoint) => p.knownRevenue - p.cost;
 const stockOf = (p: ProfitPoint) => p.stockValue;
+// The bar of an unknown amount is empty: its text says why, instead of zero.
+const profitText = (p: ProfitPoint) => (profitOf(p).reliability === 'unknown' ? 'Non calculable' : formatMillimes(profitValue(p)));
+const stockText = (p: ProfitPoint) => formatKnownCost(p.stockValue, p.stockUnknown > 0);
 
 const missing = (f: CostFigure, one: string, many: string) =>
   f.unknownCount > 0 ? `Incomplet : ${f.unknownCount} ${f.unknownCount > 1 ? many : one} sans coût connu` : null;
@@ -60,7 +63,7 @@ export function ProfitSection({
         Coûts, bénéfice et stock
       </AppText>
       <View style={styles.grid}>
-        <StatCard label="Coût des ventes connu" value={formatMillimes(totals.cost)} icon="pricetag-outline" footer={<Foot text={incomplete ? 'Ventes sans coût connu non comprises' : null} />} />
+        <StatCard label="Coût des ventes" value={soldCostText(totals)} icon="pricetag-outline" footer={<Foot text={incomplete ? 'Ventes sans coût connu non comprises' : null} />} />
         <StatCard
           label={p.reliability === 'partial' ? 'Bénéfice brut partiel' : 'Bénéfice brut'}
           value={p.profit === null ? (p.reliability === 'none' ? formatMillimes(0) : 'Non calculable') : formatMillimes(p.profit)}
@@ -70,12 +73,12 @@ export function ProfitSection({
         <StatCard label="Marge brute" value={formatMargin(p.marginBp)} icon="pie-chart-outline" footer={<Foot text={p.reliability === 'partial' ? 'Sur les ventes à coût connu' : null} />} />
         <StatCard
           label="Valeur du stock"
-          value={formatMillimes(last?.stockValue ?? 0)}
+          value={formatKnownCost(last?.stockValue ?? 0, (last?.stockUnknown ?? 0) > 0)}
           icon="cube-outline"
           footer={<Foot text={last && last.stockUnknown > 0 ? `Incomplet : ${last.stockUnknown} produit${last.stockUnknown > 1 ? 's' : ''} sans coût connu` : 'À la fin de la période'} />}
         />
-        <StatCard label="Achats" value={formatMillimes(report.purchases.cost)} icon="basket-outline" footer={<Foot text={missing(report.purchases, 'achat', 'achats')} />} />
-        <StatCard label="Pertes" value={formatMillimes(report.losses.cost)} icon="trash-outline" footer={<Foot text={missing(report.losses, 'perte', 'pertes')} />} />
+        <StatCard label="Achats" value={costText(report.purchases)} icon="basket-outline" footer={<Foot text={missing(report.purchases, 'achat', 'achats')} />} />
+        <StatCard label="Pertes" value={costText(report.losses)} icon="trash-outline" footer={<Foot text={missing(report.losses, 'perte', 'pertes')} />} />
       </View>
       <Button label="Voir la rentabilité détaillée" icon="trending-up-outline" variant="secondary" onPress={() => router.push('/rentabilite')} fullWidth />
 
@@ -94,7 +97,7 @@ export function ProfitSection({
                 Uniquement les ventes dont le coût est connu.
               </AppText>
             ) : null}
-            <BarChart points={points} valueOf={profitValue} formatValue={formatMillimes} color={colors.brand} accessibilityLabel="Graphique du bénéfice brut calculable" />
+            <BarChart points={points} valueOf={profitValue} formatValue={formatMillimes} textOf={profitText} color={colors.brand} accessibilityLabel="Graphique du bénéfice brut calculable" />
           </>
         )}
       </Card>
@@ -133,7 +136,11 @@ export function ProfitSection({
         <AppText variant="caption" color="textSecondary">
           Coût d’achat connu de ce qui restait en stock à la fin de chaque période.
         </AppText>
-        <BarChart points={points} valueOf={stockOf} formatValue={formatMillimes} color={colors.brand} accessibilityLabel="Graphique de la valeur du stock" />
+        {points.some((point) => point.stockUnknown > 0) && points.every((point) => point.stockValue === 0) ? (
+          <AppText color="textSecondary">Aucun coût d’achat connu pour le stock de cette période.</AppText>
+        ) : (
+          <BarChart points={points} valueOf={stockOf} formatValue={formatMillimes} textOf={stockText} color={colors.brand} accessibilityLabel="Graphique de la valeur du stock" />
+        )}
       </Card>
     </>
   );

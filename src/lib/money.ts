@@ -9,6 +9,9 @@ export type Millimes = number;
 export const MILLIMES_PER_DINAR = 1000;
 export const CURRENCY_LABEL = 'DT';
 
+/** What is displayed in place of a cost nobody recorded. */
+export const UNKNOWN_COST = 'Inconnu';
+
 export class MoneyError extends Error {
   constructor(message: string) {
     super(message);
@@ -52,6 +55,16 @@ export function formatMillimes(value: Millimes, options: { withCurrency?: boolea
   const grouped = String(dinars).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
   const text = `${sign}${grouped}.${String(rest).padStart(3, '0')}`;
   return withCurrency ? `${text} ${CURRENCY_LABEL}` : text;
+}
+
+/**
+ * A purchase cost of which a part may be unknown: "3.500 DT" when all of it is
+ * known, "3.500 DT (connu)" when only a part is, "Inconnu" when none is.
+ * An unknown cost is never written as zero.
+ */
+export function formatKnownCost(known: Millimes, hasUnknown: boolean): string {
+  if (!hasUnknown) return formatMillimes(known);
+  return known > 0 ? `${formatMillimes(known)} (connu)` : UNKNOWN_COST;
 }
 
 /** Line total = quantity × unit price, both integers. */

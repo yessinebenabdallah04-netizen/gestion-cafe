@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { AppText, Badge, Button, Card, EmptyState } from '@/components/ui';
 import { formatMillimes } from '@/lib/money';
-import { formatMargin, profitOf, RELIABILITY_LABELS, sortByProfit, type ProfitRow, type Reliability } from '@/lib/profit/report';
+import { formatMargin, profitOf, RELIABILITY_LABELS, soldCostText, sortByProfit, type ProfitRow, type Reliability } from '@/lib/profit/report';
 import { colors, spacing } from '@/theme';
 
 const COLLAPSED = 8;
@@ -48,7 +48,7 @@ export function ProfitRowList({ rows, showCategory }: { rows: readonly ProfitRow
             </View>
             <View style={styles.cells}>
               <Cell label="Chiffre d’affaires" value={formatMillimes(row.revenue)} />
-              <Cell label="Coût connu" value={p.profit === null ? 'Inconnu' : formatMillimes(row.cost)} />
+              <Cell label="Coût" value={soldCostText(row)} />
               <Cell
                 label={p.reliability === 'partial' ? 'Bénéfice partiel' : 'Bénéfice brut'}
                 value={p.profit === null ? 'Non calculable' : formatMillimes(p.profit)}

@@ -8,7 +8,7 @@
  * partial and shown as such.
  */
 import type { BusinessDate } from '@/lib/dates';
-import { shareBasisPoints, type Millimes } from '@/lib/money';
+import { formatKnownCost, shareBasisPoints, type Millimes } from '@/lib/money';
 import { formatDayMonth, monthShortLabel, startOfWeek, weekdayShort } from '@/lib/stats/periods';
 import { formatShare, int, list, obj, text, type ChartGrouping } from '@/lib/stats/report';
 
@@ -140,6 +140,16 @@ export function profitOf({ revenue, knownRevenue, cost }: Figures): Profit {
   };
 }
 
+/** Cost of the goods sold, as displayed: "Inconnu" or "… (connu)" when sales have no known cost. */
+export function soldCostText(sold: Figures): string {
+  return formatKnownCost(sold.cost, sold.revenue > sold.knownRevenue);
+}
+
+/** Cost of purchases, losses or other movements, as displayed. */
+export function costText(figure: CostFigure): string {
+  return formatKnownCost(figure.cost, figure.unknownCount > 0);
+}
+
 /** "42,5 %", "−8 %", or "—" when unknown. */
 export function formatMargin(bp: number | null): string {
   if (bp === null) return '—';
@@ -157,12 +167,12 @@ export function sortByProfit<T extends Figures & { name: string }>(rows: readonl
 }
 
 /** Where the cost of the stock that left went. Purchases are not in it: they would count the same goods twice. */
-export function costShares(report: ProfitReport): { key: string; label: string; cost: Millimes; shareBp: number }[] {
+export function costShares(report: ProfitReport): { key: string; label: string; cost: Millimes; text: string; shareBp: number }[] {
   const rows = [
-    { key: 'sold', label: 'Produits vendus', cost: report.totals.cost },
-    { key: 'loss', label: 'Pertes', cost: report.losses.cost },
-    { key: 'missing', label: 'Écarts d’inventaire', cost: report.missing.cost },
-    { key: 'exit', label: 'Autres sorties', cost: report.exits.cost },
+    { key: 'sold', label: 'Produits vendus', cost: report.totals.cost, text: soldCostText(report.totals) },
+    { key: 'loss', label: 'Pertes', cost: report.losses.cost, text: costText(report.losses) },
+    { key: 'missing', label: 'Écarts d’inventaire', cost: report.missing.cost, text: costText(report.missing) },
+    { key: 'exit', label: 'Autres sorties', cost: report.exits.cost, text: costText(report.exits) },
   ];
   const total = rows.reduce((sum, r) => sum + r.cost, 0);
   return rows.map((r) => ({ ...r, shareBp: shareBasisPoints(r.cost, total) }));
@@ -170,7 +180,7 @@ export function costShares(report: ProfitReport): { key: string; label: string; 
 
 // ---- charts -----------------------------------------------------------------------------
 
-export type ProfitPoint = Figures & { key: string; label: string; title: string; stockValue: Millimes };
+export type ProfitPoint = Figures & { key: string; label: string; title: string; stockValue: Millimes; stockUnknown: number };
 
 /** Days, grouped by week or month for long periods. Stock value is the one at the end of each group. */
 export function profitPoints(report: ProfitReport, grouping: ChartGrouping): ProfitPoint[] {
@@ -186,13 +196,14 @@ export function profitPoints(report: ProfitReport, grouping: ChartGrouping): Pro
           : grouping === 'month'
             ? { label: monthShortLabel(d.date), title: `${monthShortLabel(d.date)} ${key.slice(0, 4)}` }
             : { label: short ? weekdayShort(d.date) : formatDayMonth(d.date), title: `${weekdayShort(d.date)} ${formatDayMonth(d.date)}` };
-      point = { key, ...names, revenue: 0, knownRevenue: 0, cost: 0, stockValue: 0 };
+      point = { key, ...names, revenue: 0, knownRevenue: 0, cost: 0, stockValue: 0, stockUnknown: 0 };
       points.set(key, point);
     }
     point.revenue += d.revenue;
     point.knownRevenue += d.knownRevenue;
     point.cost += d.cost;
     point.stockValue = d.stockValue;
+    point.stockUnknown = d.stockUnknown;
   }
   return [...points.values()];
 }
@@ -200,6 +211,6 @@ export function profitPoints(report: ProfitReport, grouping: ChartGrouping): Pro
 export function monthPoints(report: ProfitReport): ProfitPoint[] {
   return report.months.map((m) => {
     const label = monthShortLabel(`${m.month}-01`);
-    return { key: m.month, label, title: `${label} ${m.month.slice(0, 4)}`, revenue: m.revenue, knownRevenue: m.knownRevenue, cost: m.cost, stockValue: 0 };
+    return { key: m.month, label, title: `${label} ${m.month.slice(0, 4)}`, revenue: m.revenue, knownRevenue: m.knownRevenue, cost: m.cost, stockValue: 0, stockUnknown: 0 };
   });
 }
