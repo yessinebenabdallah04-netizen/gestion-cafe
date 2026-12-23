@@ -307,6 +307,11 @@ function StockRow({ line, first, onPress }: { line: StockLine; first: boolean; o
               {formatKnownCost(line.value, line.unknownMilli > 0)}
             </AppText>
           ) : null}
+          {line.unknownMilli > 0 ? (
+            <AppText variant="caption" color="textSecondary">
+              {formatQuantity(line.unknownMilli, item.unit)} sans coût connu
+            </AppText>
+          ) : null}
         </View>
       ) : null}
       <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />

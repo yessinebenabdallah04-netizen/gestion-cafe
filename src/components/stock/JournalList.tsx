@@ -66,6 +66,11 @@ export function JournalList({ rows }: { rows: readonly JournalRow[] }) {
               <AppText variant="caption" color="textSecondary" style={styles.amount}>
                 {costLabel(m)}
               </AppText>
+              {m.unknownMilli > 0 && m.knownCost > 0 ? (
+                <AppText variant="caption" color="textSecondary" style={styles.missing}>
+                  {formatQuantity(m.unknownMilli, m.unit)} sans coût connu
+                </AppText>
+              ) : null}
             </View>
           </Pressable>
         ))}
@@ -133,5 +138,6 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.7 },
   flex: { flex: 1 },
   right: { alignItems: 'flex-end', maxWidth: '45%' },
+  missing: { textAlign: 'right' },
   amount: { fontVariant: ['tabular-nums'], textAlign: 'right' },
 });

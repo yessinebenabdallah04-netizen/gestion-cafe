@@ -12,10 +12,12 @@ import { toBusinessDate } from '@/lib/dates';
 import { formatMillimes } from '@/lib/money';
 import { fetchProfitReport } from '@/lib/profit/api';
 import { PROFIT_MESSAGES, profitErrorMessage } from '@/lib/profit/messages';
-import { costText, formatMargin, profitOf, soldCostText } from '@/lib/profit/report';
+import { costText, formatMargin, missingCostText, profitOf, soldCostText, soldMissingText, withMissing, type CostFigure } from '@/lib/profit/report';
 import { periodContaining, shiftPeriod, type Period, type PeriodKind } from '@/lib/stats/periods';
 import { formatShare } from '@/lib/stats/report';
 import { useFocusRefresh } from '@/lib/stats/useFocusRefresh';
+
+const figureText = (figure: CostFigure, one: string, many: string) => withMissing(costText(figure), missingCostText(figure.unknownCount, one, many));
 
 /** Profitability: sales, costs, gross profit, by product and category. Net profit is never guessed. */
 export default function ProfitabilityScreen() {
@@ -31,6 +33,7 @@ export default function ProfitabilityScreen() {
     },
     [today],
   );
+  const sold = report ? withMissing(soldCostText(report.totals), soldMissingText(report.totals)) : '';
   const p = report ? profitOf(report.totals) : null;
 
   return (
@@ -61,12 +64,12 @@ export default function ProfitabilityScreen() {
 
           <Section title="Coûts" note="Un achat devient un coût seulement quand le produit est vendu ou perdu : achats et coût des ventes ne s’additionnent pas.">
             <Card>
-              <DetailRow label="Coût des marchandises vendues" value={soldCostText(report.totals)} strong />
+              <DetailRow label="Coût des marchandises vendues" value={sold} strong longValue />
               <DetailRow label="Ventes sans coût connu" value={formatMillimes(p.unknownRevenue)} color={p.unknownRevenue > 0 ? 'danger' : undefined} />
-              <DetailRow label="Achats de la période" value={costText(report.purchases)} />
-              <DetailRow label="Pertes" value={costText(report.losses)} />
-              <DetailRow label="Écarts d’inventaire (manquants)" value={costText(report.missing)} />
-              <DetailRow label="Autres sorties" value={costText(report.exits)} />
+              <DetailRow label="Achats de la période" value={figureText(report.purchases, 'achat', 'achats')} longValue />
+              <DetailRow label="Pertes" value={figureText(report.losses, 'perte', 'pertes')} longValue />
+              <DetailRow label="Écarts d’inventaire (manquants)" value={figureText(report.missing, 'écart', 'écarts')} longValue />
+              <DetailRow label="Autres sorties" value={figureText(report.exits, 'sortie', 'sorties')} longValue />
             </Card>
           </Section>
 
@@ -103,8 +106,8 @@ export default function ProfitabilityScreen() {
 
           <Section title="Dépenses et charges" note="Le bénéfice brut ne tient compte que du coût des marchandises. Le bénéfice net demande aussi les pertes et les charges.">
             <Card>
-              <DetailRow label="Coût des marchandises vendues" value={soldCostText(report.totals)} />
-              <DetailRow label="Pertes de stock" value={costText(report.losses)} />
+              <DetailRow label="Coût des marchandises vendues" value={sold} longValue />
+              <DetailRow label="Pertes de stock" value={figureText(report.losses, 'perte', 'pertes')} longValue />
               <DetailRow label="Dépenses opérationnelles" value="Non saisies" />
               <DetailRow label="Loyer" value="Non saisi" />
               <DetailRow label="Autres charges" value="Non saisies" />

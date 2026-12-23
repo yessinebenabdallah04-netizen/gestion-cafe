@@ -2,7 +2,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui';
 import { UNKNOWN_COST } from '@/lib/money';
-import { costShares, type ProfitReport } from '@/lib/profit/report';
+import { costShares, withMissing, type ProfitReport } from '@/lib/profit/report';
 import { formatShare } from '@/lib/stats/report';
 import { colors, radius, spacing } from '@/theme';
 
@@ -18,7 +18,7 @@ export function CostShares({ report }: { report: ProfitReport }) {
   return (
     <View style={styles.wrap}>
       {rows.map((r) => (
-        <View key={r.key} style={styles.row} accessible accessibilityLabel={`${r.label} : ${r.text}, ${shareOf(r)}`}>
+        <View key={r.key} style={styles.row} accessible accessibilityLabel={`${r.label} : ${withMissing(r.text, r.missing)}, ${shareOf(r)}`}>
           <View style={styles.line}>
             <AppText style={styles.flex}>{r.label}</AppText>
             <AppText variant="subheading" style={styles.amount}>
@@ -31,6 +31,11 @@ export function CostShares({ report }: { report: ProfitReport }) {
           <View style={styles.track}>
             <View style={[styles.fill, { width: `${r.shareBp / 100}%` }]} />
           </View>
+          {r.missing ? (
+            <AppText variant="caption" color="textSecondary">
+              {r.missing}
+            </AppText>
+          ) : null}
         </View>
       ))}
     </View>

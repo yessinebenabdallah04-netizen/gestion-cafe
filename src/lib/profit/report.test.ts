@@ -1,4 +1,4 @@
-import { costShares, costText, formatMargin, monthPoints, parseProfitReport, profitOf, profitPoints, soldCostText, sortByProfit } from './report';
+import { costShares, costText, formatMargin, missingCostText, monthPoints, parseProfitReport, profitOf, profitPoints, soldCostText, soldMissingText, sortByProfit, withMissing } from './report';
 
 const figure = (cost: number, unknown = 0) => ({ count: 1, cost, unknown_count: unknown });
 const day = (date: string, revenue: number, known: number, cost: number, stock: number) => ({
@@ -44,6 +44,15 @@ describe('profit', () => {
     expect(costText({ count: 2, cost: 5_500, unknownCount: 1 })).toBe('5.500 DT (connu)');
     expect(costText({ count: 1, cost: 0, unknownCount: 1 })).toBe('Inconnu');
     expect(costText({ count: 0, cost: 0, unknownCount: 0 })).toBe('0.000 DT');
+  });
+  it('keeps the number of items without a known cost next to the cost', () => {
+    const sold = { revenue: 9_000, knownRevenue: 7_000, cost: 3_500, quantity: 9, knownQuantity: 7 };
+    expect(withMissing(soldCostText(sold), soldMissingText(sold))).toBe('3.500 DT (connu) — 2\u00a0articles sans coût connu');
+    const unknown = { revenue: 1_000, knownRevenue: 0, cost: 0, quantity: 1, knownQuantity: 0 };
+    expect(withMissing(soldCostText(unknown), soldMissingText(unknown))).toBe('Inconnu — 1\u00a0article sans coût connu');
+    const known = { revenue: 7_000, knownRevenue: 7_000, cost: 3_500, quantity: 7, knownQuantity: 7 };
+    expect(withMissing(soldCostText(known), soldMissingText(known))).toBe('3.500 DT');
+    expect(missingCostText(2, 'achat', 'achats')).toBe('2 achats sans coût connu');
   });
   it('writes margins, unknown included', () => {
     expect(formatMargin(null)).toBe('—');

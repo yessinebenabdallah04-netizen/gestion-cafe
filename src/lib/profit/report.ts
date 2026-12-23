@@ -150,6 +150,16 @@ export function costText(figure: CostFigure): string {
   return formatKnownCost(figure.cost, figure.unknownCount > 0);
 }
 
+/** "2 articles sans coût connu", or null when every cost is known. */
+export function missingCostText(count: number, one: string, many: string): string | null {
+  return count > 0 ? `${count} ${count > 1 ? many : one} sans coût connu` : null;
+}
+
+export const soldMissingText = (sold: SoldFigures) => missingCostText(sold.quantity - sold.knownQuantity, 'article', 'articles');
+
+/** "3.500 DT (connu) — 2 articles sans coût connu": what is known, then what is missing (the number stays with its word). */
+export const withMissing = (cost: string, missing: string | null) => (missing ? `${cost} — ${missing.replace(' ', '\u00a0')}` : cost);
+
 /** "42,5 %", "−8 %", or "—" when unknown. */
 export function formatMargin(bp: number | null): string {
   if (bp === null) return '—';
@@ -167,12 +177,12 @@ export function sortByProfit<T extends Figures & { name: string }>(rows: readonl
 }
 
 /** Where the cost of the stock that left went. Purchases are not in it: they would count the same goods twice. */
-export function costShares(report: ProfitReport): { key: string; label: string; cost: Millimes; text: string; shareBp: number }[] {
+export function costShares(report: ProfitReport): { key: string; label: string; cost: Millimes; text: string; missing: string | null; shareBp: number }[] {
   const rows = [
-    { key: 'sold', label: 'Produits vendus', cost: report.totals.cost, text: soldCostText(report.totals) },
-    { key: 'loss', label: 'Pertes', cost: report.losses.cost, text: costText(report.losses) },
-    { key: 'missing', label: 'Écarts d’inventaire', cost: report.missing.cost, text: costText(report.missing) },
-    { key: 'exit', label: 'Autres sorties', cost: report.exits.cost, text: costText(report.exits) },
+    { key: 'sold', label: 'Produits vendus', cost: report.totals.cost, text: soldCostText(report.totals), missing: soldMissingText(report.totals) },
+    { key: 'loss', label: 'Pertes', cost: report.losses.cost, text: costText(report.losses), missing: missingCostText(report.losses.unknownCount, 'perte', 'pertes') },
+    { key: 'missing', label: 'Écarts d’inventaire', cost: report.missing.cost, text: costText(report.missing), missing: missingCostText(report.missing.unknownCount, 'écart', 'écarts') },
+    { key: 'exit', label: 'Autres sorties', cost: report.exits.cost, text: costText(report.exits), missing: missingCostText(report.exits.unknownCount, 'sortie', 'sorties') },
   ];
   const total = rows.reduce((sum, r) => sum + r.cost, 0);
   return rows.map((r) => ({ ...r, shareBp: shareBasisPoints(r.cost, total) }));
